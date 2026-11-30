@@ -92,8 +92,14 @@ class Executor:
         """界面用：一次只处理一条。四道闸门一个都不少。"""
         return self.plan_items(action, [item_id])
 
-    def plan_items(self, action: str, item_ids: list[str], *, limit: int | None = None) -> Plan:
-        """界面用：勾选的那几条。闸门照样全部走一遍。"""
+    def plan_items(
+        self, action: str, item_ids: list[str], *, limit: int | None = None, manual: bool = True
+    ) -> Plan:
+        """界面用：勾选的那几条。
+
+        `manual=True` 表示「这是人点的」，不再用立场/分数去拦——人已经看过内容了。
+        日上限和限速照样生效（那是保护账号不被平台判定异常，不是判断对错）。
+        """
         action = self._validate(action)
         plan = Plan(action=action, dry_run=self.cfg.dry_run)
         for item_id in item_ids:
@@ -106,7 +112,7 @@ class Executor:
             if account is not None:
                 payload["account_status"] = account["status"]
             plan.rows.append(payload)
-        plan = self._gates(plan)
+        plan = self._gates(plan, manual=manual)
         if limit:
             plan.rows = plan.rows[: int(limit)]
         if plan.dry_run:
@@ -125,7 +131,7 @@ class Executor:
             raise ActionRefused("config.toml 里 allow_block = false")
         return action
 
-    def _gates(self, plan: Plan) -> Plan:
+    def _gates(self, plan: Plan, *, manual: bool = False) -> Plan:
         # 同一个人可能有多条命中：只留分数最高的那条，别对同一个人 mute 两次
         deduped: dict[str, dict] = {}
         for row in plan.rows:
@@ -135,8 +141,9 @@ class Executor:
                 deduped[key] = row
         plan.rows = sorted(deduped.values(), key=lambda r: -float(r.get("score") or 0))
 
-        # 闸门 2：观点不封人
-        if plan.action == "block":
+        # 闸门 2：观点不封人。
+        # 只对「程序按规则自己扫出来的」生效；界面上人手点的（manual=True）听人的。
+        if plan.action == "block" and not manual:
             kept = []
             for row in plan.rows:
                 if row.get("opinion_only"):

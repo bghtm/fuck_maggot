@@ -50,12 +50,26 @@ class GateTests(ActBase):
             Executor(self.cfg, self.store).plan("dox")
 
     def test_block_skips_opinion_only(self):
+        """程序自己按规则扫的时候，立场词不封人。"""
         self.seed("u1", "i1")
         self.seed("u2", "i2", harassment=0.0, opinion_only=True, score=8.0, opinion=8.0)
         plan = Executor(self.cfg, self.store).plan("block")
         self.assertEqual([r["author_id"] for r in plan.rows], ["u1"])
         self.assertEqual(len(plan.skipped), 1)
         self.assertIn("立场词", plan.skipped[0]["why"])
+
+    def test_manual_pick_ignores_opinion_gate(self):
+        """人手点的那条，立场词也照拉 —— 人已经看过内容了。"""
+        self.seed("u2", "i2", harassment=0.0, opinion_only=True, score=8.0, opinion=8.0)
+        plan = Executor(self.cfg, self.store).plan_items("block", ["i2"])
+        self.assertEqual([r["author_id"] for r in plan.rows], ["u2"])
+        self.assertEqual(plan.skipped, [])
+
+    def test_manual_pick_still_respects_daily_cap(self):
+        self.seed("u3", "i3")
+        cfg = self.cfg.with_actions(daily_cap=0)
+        plan = Executor(cfg, self.store).plan_items("block", ["i3"])
+        self.assertEqual(plan.rows, [])
 
     def test_duplicate_users_collapse_to_best_row(self):
         self.store.add_item(Item(id="a", text="x", author=Author(id="u1", screen_name="u1")))

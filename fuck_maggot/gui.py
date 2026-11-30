@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import re
 import secrets
 import threading
 import time
 import traceback
+import urllib.parse
 import webbrowser
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -402,6 +404,23 @@ def _run_batch(app: App, job: Job, action: str, ids: list[str]) -> None:
         job.running = False
 
 
+_OPENABLE_HOSTS = ("x.com", "twitter.com", "pbs.twimg.com")
+
+
+def _openable(url: str) -> bool:
+    """只允许让本机 ShellExecute 打开 X 的链接，别把 /api/open 变成任意命令执行。"""
+    if not url or len(url) > 2000:
+        return False
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https"):
+        return False
+    host = (parts.hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in _OPENABLE_HOSTS)
+
+
 # ———————————————————————— HTTP ————————————————————————
 class Handler(BaseHTTPRequestHandler):
     server_version = "maggot"
@@ -597,6 +616,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self._wrap(lambda: start_batch(self.app, action, ids, live, confirm)))
         if parsed.path == "/api/setup":
             return self._json(self._setup(payload))
+        if parsed.path == "/api/open":
+            return self._json(self._open_url(payload))
         if parsed.path == "/api/purge_nolink":
             with Store(self.app.cfg.db_path) as store:
                 removed = store.delete_nolink()
@@ -638,6 +659,19 @@ class Handler(BaseHTTPRequestHandler):
         if user_id:
             parts.append(f"id {user_id}")
         return {"ok": True, "message": " · ".join(parts), "user_id": user_id}
+
+    # —— 用系统已经开着的浏览器打开链接 ——
+    def _open_url(self, payload: dict) -> dict:
+        url = str(payload.get("url") or "").strip()
+        if not _openable(url):
+            return {"ok": False, "message": "只允许打开 x.com / twitter.com 的链接"}
+        try:
+            # os.startfile → ShellExecute → 系统默认浏览器。
+            # 那个浏览器已经开着的话就在里面开新标签，不会另起一个浏览器。
+            os.startfile(url)  # noqa: S606
+            return {"ok": True, "message": "已用系统浏览器打开"}
+        except Exception as exc:  # noqa: BLE001 - 打不开就把原因给用户
+            return {"ok": False, "message": f"打不开：{exc}"}
 
     @staticmethod
     def _wrap(fn) -> dict:
@@ -1404,9 +1438,11 @@ function toast(msg, ok=true){
   toastTimer = setTimeout(()=>{ t.className = ""; }, 3200);
 }
 
-function openUrl(url){
+async function openUrl(url){
   if(!url){ toast("这条没有链接", false); return; }
-  window.open(url, "_blank", "noopener,noreferrer");
+  // 让本机用系统默认浏览器打开：已经开着的浏览器里开新标签，不另起一个
+  const r = await api("/api/open", {url});
+  if(!r.ok) toast(r.message || "打不开", false);
 }
 
 // —— 渲染 ——
@@ -1573,7 +1609,12 @@ async function load(){
 
 // —— 动作 ——
 async function act(id, action){
-  if(action === "block" && !confirm("真的拉黑这个人？会立刻写入你的 X 账号。")) return;
+  const it = items.find(x => x.id === id) || {};
+  if(action === "block"){
+    const extra = it.opinion_only ? "\n（这条只有立场词命中，没有辱骂/威胁类证据）" : "";
+    const who = `@${it.screen_name || it.author_id || "?"} · ${Number(it.score || 0).toFixed(1)} 分`;
+    if(!confirm(`真的拉黑这个人？会立刻写入你的 X 账号。\n\n${who}${extra}`)) return;
+  }
   if(action === "ignore" && !confirm("忽略会把它收进「已处理」（之后可以恢复），确定？")) return;
   const res = await api("/api/action", {item_id: id, action, live: true, confirm: true});
   toast(res.message || (res.ok ? "完成" : "失败"), res.ok);

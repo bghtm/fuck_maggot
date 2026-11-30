@@ -199,12 +199,13 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(len(self.fake.blocked), before + 1)
         self.assertEqual(self.fake.blocked[-1][1], "bad_guy")  # 走 screen_name
 
-    def test_block_opinion_only_is_refused(self):
+    def test_manual_block_ignores_opinion_gate(self):
+        """界面上点拉黑 = 人已经看过内容了，立场词也照拉。"""
         res = self.post(
             "/api/action", {"item_id": "t2", "action": "block", "confirm": True}
         )
-        self.assertFalse(res["ok"])
-        self.assertIn("立场词", res["message"])
+        self.assertTrue(res["ok"], res)
+        self.assertIn("拉黑成功", res["message"])
 
     def test_mute_is_gone(self):
         res = self.post("/api/action", {"item_id": "t2", "action": "mute", "live": False})
@@ -663,6 +664,28 @@ class GuiTests(unittest.TestCase):
         with Store(self.cfg.db_path) as store:
             self.assertEqual(store.item("t1")["status"], "new")
 
+    # —— 用系统浏览器打开链接 ——
+    def test_openable_only_allows_x_links(self):
+        from fuck_maggot.gui import _openable
+
+        self.assertTrue(_openable("https://x.com/bad_guy/status/123"))
+        self.assertTrue(_openable("https://x.com/bad_guy/status/123#maggot-report"))
+        self.assertTrue(_openable("https://twitter.com/a/status/1"))
+        self.assertTrue(_openable("https://pbs.twimg.com/media/x.jpg"))
+        for bad in (
+            "https://evil.com/x",
+            "https://x.com.evil.com/x",
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "",
+            "x.com/bad_guy",
+        ):
+            self.assertFalse(_openable(bad), bad)
+
+    def test_open_endpoint_rejects_foreign_url(self):
+        res = self.post("/api/open", {"url": "file:///C:/Windows/System32/calc.exe"})
+        self.assertFalse(res["ok"])
+
     # —— 批量 ——
     def test_batch_ignore_deletes(self):
         res = self.post("/api/batch", {"action": "ignore", "ids": ["t1", "t2"]})
@@ -687,8 +710,9 @@ class GuiTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertIsNotNone(job)
         self.assertFalse(job["running"])
-        self.assertGreaterEqual(job["ok"], 1)
-        self.assertGreaterEqual(job["skipped"], 1)  # t2 是观点类，拉黑被挡
+        # 批量也是人勾的，两条都该真拉（t2 只有立场词也照拉）
+        self.assertGreaterEqual(job["ok"], 2)
+        self.assertEqual(job["skipped"], 0)
 
     def test_batch_requires_selection(self):
         res = self.post("/api/batch", {"action": "mute", "ids": []})

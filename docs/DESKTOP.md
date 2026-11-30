@@ -98,8 +98,27 @@ exe 放在哪个目录，配置和数据就在哪个目录（不会写到系统�
 
 ---
 
-## 为什么窗口是 Edge 的内核
+## 链接为什么走系统浏览器
 
+应用窗口用的是**独立的 Edge profile**（`data/appwindow`），里面没有你的登录态、也没装油猴脚本。
+所以「打开原帖 / 作者 / 举报」不是在窗口里开标签，而是把 URL 交给本机：
+
+```
+界面 → POST /api/open {url}
+     → os.startfile(url)          # Windows ShellExecute
+     → 系统默认浏览器（已经在跑就在里面开新标签）
+```
+
+好处：
+
+- 是**你已经登录的那个浏览器**，不是个空白 profile
+- 举报的 `#maggot-report` 能命中采集器（采集器只装在你自己浏览器里）
+- 不会越开越多浏览器实例
+
+`/api/open` 只放行 `x.com` / `twitter.com` / `pbs.twimg.com` 的 http(s) 链接，
+别的域名（`file:`、`javascript:`、外站）一律拒绝 —— 免得这个接口变成任意命令执行。
+
+## 为什么窗口是 Edge 的内核
 UI 是网页（HTML/CSS/JS），要显示就得有个浏览器内核。可选的路：
 
 - **WebView2 嵌进自己的窗口**：最像原生，但要用 COM 调 WebView2Loader，纯标准库做不到，
