@@ -1,0 +1,116 @@
+{
+  "source": "userscript",
+  "page": "https://x.com/notifications",
+  "exported_at": "2026-11-29T15:00:00.000Z",
+  "count": 7,
+  "items": [
+    {
+      "id": "1900000000000000001",
+      "kind": "mention",
+      "author": {
+        "screen_name": "kua_ma_12345678",
+        "name": "路人甲",
+        "followers_count": 0,
+        "friends_count": 812,
+        "statuses_count": 3,
+        "created_at": "2026-11-22T00:00:00Z",
+        "default_profile_image": true
+      },
+      "text": "跨畜 就是该 阉了，正常人都不会接受这种，去死吧",
+      "created_at": "2026-11-29T12:01:00Z",
+      "url": "https://x.com/kua_ma_12345678/status/1900000000000000001",
+      "reply_to": "me_user"
+    },
+    {
+      "id": "1900000000000000002",
+      "kind": "reply",
+      "author": {
+        "screen_name": "calm_talker",
+        "name": "讨论一下",
+        "followers_count": 1200,
+        "friends_count": 300,
+        "statuses_count": 5400,
+        "created_at": "2019-03-01T00:00:00Z"
+      },
+      "text": "我还是觉得劳保跨那套说法站不住，免术换证这事得再讨论",
+      "created_at": "2026-11-29T11:40:00Z",
+      "url": "https://x.com/calm_talker/status/1900000000000000002",
+      "reply_to": "me_user"
+    },
+    {
+      "id": "1900000000000000003",
+      "kind": "mention",
+      "author": {
+        "screen_name": "free_money_888",
+        "name": "理财顾问",
+        "followers_count": 42,
+        "friends_count": 4900,
+        "statuses_count": 120,
+        "created_at": "2026-10-01T00:00:00Z"
+      },
+      "text": "免费福利 加我进群 日入三百稳赚 点 t.me/example",
+      "created_at": "2026-11-29T10:00:00Z",
+      "url": "https://x.com/free_money_888/status/1900000000000000003"
+    },
+    {
+      "id": "1900000000000000004",
+      "kind": "reply",
+      "author": {
+        "screen_name": "repeat_offender",
+        "name": "老熟人",
+        "followers_count": 300,
+        "friends_count": 400,
+        "statuses_count": 9000,
+        "created_at": "2015-06-01T00:00:00Z"
+      },
+      "text": "又来一个 人妖 在这装",
+      "created_at": "2026-11-29T09:30:00Z",
+      "url": "https://x.com/repeat_offender/status/1900000000000000004"
+    },
+    {
+      "id": "1900000000000000005",
+      "kind": "reply",
+      "author": {
+        "screen_name": "repeat_offender",
+        "name": "老熟人",
+        "followers_count": 300,
+        "friends_count": 400,
+        "statuses_count": 9000,
+        "created_at": "2015-06-01T00:00:00Z"
+      },
+      "text": "上次说过了，人妖 就是人妖",
+      "created_at": "2026-11-29T09:20:00Z",
+      "url": "https://x.com/repeat_offender/status/1900000000000000005"
+    },
+    {
+      "id": "1900000000000000006",
+      "kind": "mention",
+      "author": {
+        "screen_name": "someone_nice",
+        "name": "路人",
+        "followers_count": 88,
+        "friends_count": 120,
+        "statuses_count": 400,
+        "created_at": "2021-01-01T00:00:00Z"
+      },
+      "text": "谢谢你的分享，学到了",
+      "created_at": "2026-11-29T08:00:00Z",
+      "url": "https://x.com/someone_nice/status/1900000000000000006"
+    },
+    {
+      "id": "1900000000000000007",
+      "kind": "mention",
+      "author": {
+        "screen_name": "europe_traveler",
+        "name": "旅行",
+        "followers_count": 500,
+        "friends_count": 400,
+        "statuses_count": 2000,
+        "created_at": "2018-01-01T00:00:00Z"
+      },
+      "text": "我在 Europe 待了半年，rope 这个词在本地是绳子的意思",
+      "created_at": "2026-11-29T07:00:00Z",
+      "url": "https://x.com/europe_traveler/status/1900000000000000007"
+    }
+  ]
+}

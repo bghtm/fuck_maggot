@@ -1,0 +1,680 @@
+# 蛆除打辱：词表
+#
+# tier = "harassment" → 针对行为（辱骂/威胁/引流），可以累计到「建议拉黑」
+# tier = "opinion"    → 针对立场，只进复核队列，永远不会直接触发拉黑
+# kind = substring | word | regex
+#   substring 中文用这个；做匹配前会去掉空格/标点/零宽字符（防「跨 畜」这类绕词）
+#   word      英文用这个，按词边界匹配
+#   regex     要精确控制时用
+# weight 是分数：>=2 进队列，>=6 可建议拉黑（阈值在 config.toml 的 [rules]）
+#
+# 这个文件由 `fuck-maggot lexicon reset` 生成，重生成会覆盖你的改动。
+# 自己想加词，写进 lexicon.custom.toml（或界面里的「词库」面板），不会被覆盖。
+
+version = 1
+
+# —— 反跨侮辱（transphobia）——
+[[entry]]
+id = "zh.kuachu"
+category = "transphobia"
+tier = "harassment"
+kind = "substring"
+pattern = "跨畜"
+weight = 5.0
+note = "明确的去人化辱骂"
+
+[[entry]]
+id = "zh.yanhuo"
+category = "transphobia"
+tier = "harassment"
+kind = "substring"
+pattern = "阉货"
+weight = 4.5
+note = "阉割羞辱"
+
+[[entry]]
+id = "zh.renyao"
+category = "transphobia"
+tier = "harassment"
+kind = "substring"
+pattern = "人妖"
+weight = 4.0
+note = "语境敏感：也可能出现在新闻报道/转述里"
+
+[[entry]]
+id = "zh.sibiantai"
+category = "transphobia"
+tier = "harassment"
+kind = "substring"
+pattern = "死变态"
+weight = 3.0
+
+[[entry]]
+id = "zh.zhengchangren"
+category = "transphobia"
+tier = "harassment"
+kind = "substring"
+pattern = "正常人都不会"
+weight = 2.0
+note = "经典去人化句式"
+
+[[entry]]
+id = "zh.yan.regex"
+category = "transphobia"
+tier = "harassment"
+kind = "regex"
+pattern = "(?:阉|骟)(?:了|掉|割|货)"
+weight = 3.0
+note = "变体：阉了/骟掉/割货"
+
+[[entry]]
+id = "zh.xinlijibing"
+category = "transphobia"
+tier = "harassment"
+kind = "substring"
+pattern = "心理疾病"
+weight = 1.5
+note = "弱信号，单独不足以定性"
+
+[[entry]]
+id = "zh.jingshenbing"
+category = "transphobia"
+tier = "harassment"
+kind = "substring"
+pattern = "精神病"
+weight = 1.0
+note = "弱信号，词本身中性"
+
+[[entry]]
+id = "zh.nanbannv"
+category = "transphobia"
+tier = "harassment"
+kind = "substring"
+pattern = "男扮女装"
+weight = 1.0
+note = "弱信号，描述性用法很多"
+
+[[entry]]
+id = "zh.kua.pinyin"
+category = "transphobia"
+tier = "harassment"
+kind = "regex"
+pattern = "跨\\s*ch[uù]"
+weight = 4.5
+note = "跨+畜的拼音绕词，基本都是故意的"
+
+[[entry]]
+id = "zh.kua.suffix"
+category = "transphobia"
+tier = "harassment"
+kind = "regex"
+pattern = "跨(?:蛆|子|牲|➗|÷)"
+weight = 4.5
+note = "跨+侮辱后缀（跨畜另有单独条目）"
+
+[[entry]]
+id = "zh.kuaqu"
+category = "transphobia"
+tier = "harassment"
+kind = "substring"
+pattern = "跨区"
+weight = 1.5
+note = "歧义大：跨区通勤/跨区作业。低权重，只当旁证"
+
+[[entry]]
+id = "zh.kuachu2"
+category = "transphobia"
+tier = "harassment"
+kind = "substring"
+pattern = "跨出"
+weight = 1.0
+note = "歧义很大：跨出一步/跨出舒适区。只当旁证"
+
+# —— 侮辱词（slur）——
+[[entry]]
+id = "slur.sima"
+category = "slur"
+tier = "harassment"
+kind = "substring"
+pattern = "死妈"
+weight = 4.5
+
+[[entry]]
+id = "slur.biaozi"
+category = "slur"
+tier = "harassment"
+kind = "substring"
+pattern = "婊子"
+weight = 4.5
+
+[[entry]]
+id = "slur.shabi"
+category = "slur"
+tier = "harassment"
+kind = "regex"
+pattern = "傻\\s*[b逼比]{1,2}"
+weight = 4.0
+note = "傻逼 / 傻B / 傻比"
+
+[[entry]]
+id = "slur.shaba"
+category = "slur"
+tier = "harassment"
+kind = "substring"
+pattern = "煞笔"
+weight = 3.5
+note = "同音绕词"
+
+[[entry]]
+id = "slur.naocan"
+category = "slur"
+tier = "harassment"
+kind = "substring"
+pattern = "脑残"
+weight = 3.5
+
+[[entry]]
+id = "slur.zhizhang"
+category = "slur"
+tier = "harassment"
+kind = "substring"
+pattern = "智障"
+weight = 2.5
+note = "医学术语也用，权重压低"
+
+[[entry]]
+id = "slur.naotan"
+category = "slur"
+tier = "harassment"
+kind = "substring"
+pattern = "脑瘫"
+weight = 2.0
+note = "同上"
+
+[[entry]]
+id = "slur.nt"
+category = "slur"
+tier = "harassment"
+kind = "word"
+pattern = "nt"
+weight = 1.8
+note = "脑瘫缩写；Windows NT 也会命中，所以给低权重"
+
+[[entry]]
+id = "en.tranny"
+category = "slur"
+tier = "harassment"
+kind = "word"
+pattern = "tranny"
+weight = 5.0
+
+[[entry]]
+id = "en.faggot"
+category = "slur"
+tier = "harassment"
+kind = "word"
+pattern = "faggot"
+weight = 5.0
+
+[[entry]]
+id = "en.troon"
+category = "slur"
+tier = "harassment"
+kind = "word"
+pattern = "troon"
+weight = 4.5
+
+[[entry]]
+id = "en.shemale"
+category = "slur"
+tier = "harassment"
+kind = "word"
+pattern = "shemale"
+weight = 4.5
+
+[[entry]]
+id = "en.groomer"
+category = "slur"
+tier = "harassment"
+kind = "word"
+pattern = "groomer"
+weight = 3.5
+note = "常被当政治标签用，也可能指真实犯罪"
+
+[[entry]]
+id = "en.biomale"
+category = "slur"
+tier = "harassment"
+kind = "substring"
+pattern = "biological male"
+weight = 1.5
+note = "弱信号，争论里高频"
+
+[[entry]]
+id = "en.mentallyill"
+category = "slur"
+tier = "harassment"
+kind = "substring"
+pattern = "mentally ill"
+weight = 1.5
+note = "弱信号"
+
+[[entry]]
+id = "en.41percent"
+category = "slur"
+tier = "harassment"
+kind = "regex"
+pattern = "\\b41\\s?%"
+weight = 3.5
+note = "拿自杀率当梗的暗号"
+
+# —— 威胁（threat）——
+[[entry]]
+id = "en.killyourself"
+category = "threat"
+tier = "harassment"
+kind = "substring"
+pattern = "kill yourself"
+weight = 6.0
+note = "单条即可建议拉黑"
+
+[[entry]]
+id = "en.kys"
+category = "threat"
+tier = "harassment"
+kind = "word"
+pattern = "kys"
+weight = 5.0
+
+[[entry]]
+id = "zh.siquanjia"
+category = "threat"
+tier = "harassment"
+kind = "substring"
+pattern = "死全家"
+weight = 5.0
+
+[[entry]]
+id = "zh.qusi"
+category = "threat"
+tier = "harassment"
+kind = "substring"
+pattern = "去死"
+weight = 4.0
+note = "也可能出现在自嘲里，权重留了余量"
+
+[[entry]]
+id = "zh.nimasile"
+category = "threat"
+tier = "harassment"
+kind = "substring"
+pattern = "你妈死了"
+weight = 3.5
+
+[[entry]]
+id = "en.rope"
+category = "threat"
+tier = "harassment"
+kind = "word"
+pattern = "rope"
+weight = 1.0
+note = "极弱：绳子也是绳子，别单独当证据"
+
+# —— 引流/垃圾（spam）——
+[[entry]]
+id = "spam.tme"
+category = "spam"
+tier = "harassment"
+kind = "regex"
+pattern = "(?:t\\.me|wa\\.me)/"
+weight = 3.0
+note = "拉人到站外"
+
+[[entry]]
+id = "spam.invest"
+category = "spam"
+tier = "harassment"
+kind = "regex"
+pattern = "(?:带单|返利|日入|保本|稳赚|内部渠道)"
+weight = 2.0
+
+[[entry]]
+id = "spam.freegroup"
+category = "spam"
+tier = "harassment"
+kind = "regex"
+pattern = "(?:免费|福利).{0,8}(?:私信|加我|进群)"
+weight = 2.5
+
+[[entry]]
+id = "spam.onlyfans"
+category = "spam"
+tier = "harassment"
+kind = "substring"
+pattern = "onlyfans"
+weight = 1.5
+
+# —— 极端民族主义（nationalism）——
+[[entry]]
+id = "nat.wunaoaiguo"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "无脑爱国"
+weight = 3.0
+
+[[entry]]
+id = "nat.aiguowunao"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "爱国无脑"
+weight = 3.0
+
+[[entry]]
+id = "nat.gunchu"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "滚出中国"
+weight = 3.0
+note = "排外式驱逐"
+
+[[entry]]
+id = "nat.henguodang"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "恨国党"
+weight = 2.5
+note = "把批评者打成敌对阵营"
+
+[[entry]]
+id = "nat.duanqiwan"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "端起碗吃饭"
+weight = 2.5
+note = "「端起碗吃饭放下筷子骂娘」的截断式"
+
+[[entry]]
+id = "nat.didaozi"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "递刀子"
+weight = 2.0
+note = "把批评解释为资敌"
+
+[[entry]]
+id = "nat.feichunjihuai"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "非蠢即坏"
+weight = 2.0
+note = "诛心式二选一"
+
+[[entry]]
+id = "nat.guijiu"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "跪久了"
+weight = 2.0
+
+[[entry]]
+id = "nat.chongyang"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "崇洋媚外"
+weight = 2.0
+
+[[entry]]
+id = "nat.dashidafei"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "大是大非"
+weight = 1.5
+note = "要求先站队再谈事实"
+
+[[entry]]
+id = "nat.piguwai"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "屁股歪"
+weight = 1.5
+note = "以立场代替论证"
+
+[[entry]]
+id = "nat.jingwai"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "境外势力"
+weight = 1.5
+
+[[entry]]
+id = "nat.gongzhi"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "公知"
+weight = 2.0
+note = "常被当贬义标签用，本身也指公共知识分子"
+
+[[entry]]
+id = "nat.baizuo"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "白左"
+weight = 2.0
+
+[[entry]]
+id = "nat.lizhongke"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "理中客"
+weight = 2.0
+note = "嘲讽「理性中立客观」"
+
+# —— 反华扣帽（nationalist_slur）——
+[[entry]]
+id = "nat.hanjian"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "汉奸"
+weight = 3.5
+note = "历史语境里也常见"
+
+[[entry]]
+id = "nat.maiguozei"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "卖国贼"
+weight = 3.5
+
+[[entry]]
+id = "nat.zhiren"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "殖人"
+weight = 3.5
+note = "「被殖民心态」的扣帽"
+
+[[entry]]
+id = "nat.zhizi"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "殖子"
+weight = 3.0
+note = "殖人的变体"
+
+[[entry]]
+id = "nat.zhichu"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "殖蛆"
+weight = 4.0
+note = "殖人 + 蛆，去人化"
+
+[[entry]]
+id = "nat.fanzei"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "反贼"
+weight = 3.5
+
+[[entry]]
+id = "nat.yangnu"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "洋奴"
+weight = 3.0
+
+[[entry]]
+id = "nat.muyangquan"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "慕洋犬"
+weight = 3.5
+
+[[entry]]
+id = "nat.xiangjiaoren"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "香蕉人"
+weight = 3.0
+
+[[entry]]
+id = "nat.jingri"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "精日"
+weight = 3.0
+
+[[entry]]
+id = "nat.dailudang"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "带路党"
+weight = 3.0
+
+[[entry]]
+id = "nat.erguizi"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "二鬼子"
+weight = 3.5
+
+[[entry]]
+id = "nat.shuangbiaogou"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "双标狗"
+weight = 3.0
+
+[[entry]]
+id = "nat.meifen"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "美分"
+weight = 2.5
+note = "也是货币单位，权重压低"
+
+[[entry]]
+id = "nat.guizu"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "substring"
+pattern = "跪族"
+weight = 2.0
+
+[[entry]]
+id = "nat.1450"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "regex"
+pattern = "1450(?!\\s*元)"
+weight = 3.0
+note = "网军梗；排除金额写法"
+
+# —— 立场用语（opinion）——
+[[entry]]
+id = "op.laobaokua"
+category = "opinion"
+tier = "opinion"
+kind = "substring"
+pattern = "劳保跨"
+weight = 3.0
+note = "社群内的描述性标签，不是辱骂"
+
+[[entry]]
+id = "op.zihenkua"
+category = "opinion"
+tier = "opinion"
+kind = "substring"
+pattern = "自恨跨"
+weight = 3.0
+note = "同上；别拿它当封人依据"
+
+[[entry]]
+id = "op.truscum"
+category = "opinion"
+tier = "opinion"
+kind = "word"
+pattern = "truscum"
+weight = 3.0
+
+[[entry]]
+id = "op.transmed"
+category = "opinion"
+tier = "opinion"
+kind = "word"
+pattern = "transmed"
+weight = 2.5
+
+[[entry]]
+id = "op.fankua"
+category = "opinion"
+tier = "opinion"
+kind = "substring"
+pattern = "反跨"
+weight = 2.0
+
+[[entry]]
+id = "op.gendercritical"
+category = "opinion"
+tier = "opinion"
+kind = "substring"
+pattern = "gender critical"
+weight = 2.0
+
+[[entry]]
+id = "op.terf"
+category = "opinion"
+tier = "opinion"
+kind = "word"
+pattern = "terf"
+weight = 1.0
+note = "自指与他人指称都常见，权重压低"

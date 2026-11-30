@@ -1,0 +1,699 @@
+import json
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from fuck_maggot.classify import Signal, Verdict
+from fuck_maggot.config import load_config
+from fuck_maggot.gui import make_server
+from fuck_maggot.models import Author, Item
+from fuck_maggot.store import Store
+
+TOKEN = "testtoken"
+
+
+def seed(store: Store, me: str = "me_user") -> None:
+    """固定三条：t1 建议拉黑、t2 立场待复核、t3 安全（建议忽略）。"""
+    store.conn.execute("DELETE FROM deleted")  # 清墓碑，让 seed 能重来
+    store.conn.commit()
+    store.set_meta("me", me)
+    store.add_item(
+        Item(
+            id="t1",
+            text="跨畜 就是该 阉了",
+            author=Author(id="u1", screen_name="bad_guy"),
+            url="https://x.com/bad_guy/status/1900000000000000001",
+            reply_to=me,
+        )
+    )
+    store.save_verdict(
+        Verdict(
+            item_id="t1",
+            score=8.0,
+            harassment=8.0,
+            suggested="block",
+            categories=["transphobia"],
+            labels=["顺蛆"],
+            signals=[
+                Signal(
+                    "lex:zh.kuachu",
+                    5.0,
+                    "[transphobia] 跨畜",
+                    "transphobia",
+                    "harassment",
+                )
+            ],
+        )
+    )
+    store.add_item(
+        Item(
+            id="t2",
+            text="劳保跨那套说法站不住",
+            author=Author(id="u2", screen_name="talker"),
+            url="https://x.com/talker/status/1900000000000000002",
+        )
+    )
+    store.save_verdict(
+        Verdict(item_id="t2", score=3.0, opinion=3.0,
+                suggested="review", opinion_only=True)
+    )
+    store.add_item(
+        Item(
+            id="t3",
+            text="谢谢分享",
+            author=Author(id="u3", screen_name="nice"),
+            url="https://x.com/nice/status/1900000000000000003",
+        )
+    )
+    store.save_verdict(Verdict(item_id="t3", score=0.0, suggested="ignore"))
+
+
+class FakeApi:
+    """界面默认真执行，测试里把 X 换掉，别真打网络。"""
+
+    def __init__(self):
+        self.blocked = []
+
+    def block(self, ref, screen_name=None):
+        self.blocked.append((ref, screen_name))
+        return {}
+
+    def own_user_id(self):
+        return "999"
+
+    def preflight(self):
+        return None
+
+
+class GuiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.cfg = load_config(cls.tmp.name).with_actions(rate_limit_seconds=0)
+        with Store(cls.cfg.db_path) as store:
+            seed(store)
+
+        cls.httpd = make_server(cls.cfg, port=0, token=TOKEN)
+        cls.fake = FakeApi()
+        cls.httpd.app.api_override = cls.fake
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.tmp.cleanup()
+
+    # —— 工具 ——
+    def url(self, path: str) -> str:
+        sep = "&" if "?" in path else "?"
+        return f"http://127.0.0.1:{self.port}{path}{sep}t={TOKEN}"
+
+    def get(self, path: str) -> dict:
+        with urllib.request.urlopen(self.url(path), timeout=5) as resp:
+            return json.loads(resp.read().decode())
+
+    def post(self, path: str, payload: dict) -> dict:
+        req = urllib.request.Request(
+            self.url(path),
+            data=json.dumps(payload).encode(),
+            headers={"content-type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode())
+
+    # —— 页面 ——
+    def test_page_served(self):
+        with urllib.request.urlopen(self.url("/"), timeout=5) as resp:
+            body = resp.read().decode()
+        self.assertIn("蛆除打辱", body)
+        self.assertIn(TOKEN, body)
+
+    def test_page_requires_token(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+
+    def test_api_requires_token(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(
+                f"http://127.0.0.1:{self.port}/api/items", timeout=5
+            )
+        self.assertEqual(ctx.exception.code, 403)
+
+    # —— 列表 ——
+    def test_items_are_masked(self):
+        data = self.get("/api/items?only=all")
+        self.assertTrue(data["ok"])
+        first = next(i for i in data["items"] if i["id"] == "t1")
+        self.assertNotIn("跨畜", first["text"])
+        self.assertIn("跨*", first["text"])
+        self.assertNotIn("跨畜", first["evidence"])
+        self.assertEqual(first["screen_name"], "bad_guy")  # handle 不脱敏
+        self.assertEqual(
+            first["url"], "https://x.com/bad_guy/status/1900000000000000001"
+        )
+
+    def test_own_thread_flag(self):
+        data = self.get("/api/items?only=all")
+        t1 = next(i for i in data["items"] if i["id"] == "t1")
+        t2 = next(i for i in data["items"] if i["id"] == "t2")
+        self.assertTrue(t1["own_thread"])
+        self.assertFalse(t2["own_thread"])
+
+    def test_filter_block_only(self):
+        data = self.get("/api/items?only=block")
+        self.assertEqual([i["id"] for i in data["items"]], ["t1"])
+
+    def test_search(self):
+        data = self.get("/api/items?only=all&q=talker")
+        self.assertEqual([i["id"] for i in data["items"]], ["t2"])
+
+    def test_raw_is_not_masked(self):
+        data = self.get("/api/raw?id=t1")
+        self.assertIn("跨畜", data["text"])
+
+    def test_state(self):
+        data = self.get("/api/state")
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["me"], "me_user")
+        self.assertGreaterEqual(data["items"], 3)
+
+    # —— 动作 ——
+    def test_block_executes(self):
+        """界面默认真执行：confirm=true 就直接调 API。"""
+        before = len(self.fake.blocked)
+        res = self.post(
+            "/api/action",
+            {"item_id": "t1", "action": "block", "confirm": True},
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertIn("拉黑成功", res["message"])
+        self.assertEqual(len(self.fake.blocked), before + 1)
+        self.assertEqual(self.fake.blocked[-1][1], "bad_guy")  # 走 screen_name
+
+    def test_block_opinion_only_is_refused(self):
+        res = self.post(
+            "/api/action", {"item_id": "t2", "action": "block", "confirm": True}
+        )
+        self.assertFalse(res["ok"])
+        self.assertIn("立场词", res["message"])
+
+    def test_mute_is_gone(self):
+        res = self.post("/api/action", {"item_id": "t2", "action": "mute", "live": False})
+        self.assertFalse(res["ok"])
+
+    def test_ignore_archives_and_restores(self):
+        res = self.post("/api/action", {"item_id": "t3", "action": "ignore"})
+        self.assertTrue(res["ok"], res)
+        with Store(self.cfg.db_path) as store:
+            self.assertIsNone(store.item("t3"))
+            self.assertTrue(store.is_deleted("t3"))
+            self.assertEqual([a["id"] for a in store.archived_list()], ["t3"])
+
+        # 「已处理」里能看到它，并且能恢复回待处理
+        data = self.get("/api/items?only=handled")
+        archived = [i for i in data["items"] if i["archived"]]
+        self.assertEqual([i["id"] for i in archived], ["t3"])
+
+        res = self.post("/api/action", {"item_id": "t3", "action": "restore"})
+        self.assertTrue(res["ok"], res)
+        with Store(self.cfg.db_path) as store:
+            self.assertIsNotNone(store.item("t3"))
+            self.assertFalse(store.is_deleted("t3"))
+            seed(store)
+
+    def test_locked_items_survive_ignore_safe(self):
+        with Store(self.cfg.db_path) as store:
+            store.add_item(
+                Item(id="lk", text="跨区 傻逼", author=Author(id="u9", screen_name="lock"))
+            )
+            store.save_verdict(
+                Verdict(item_id="lk", score=3.0, harassment=3.0,
+                        suggested="review", locked=True)
+            )
+        self.post("/api/ignore_safe", {})
+        with Store(self.cfg.db_path) as store:
+            self.assertIsNotNone(store.item("lk"))
+            seed(store)
+
+    def test_ignore_safe_endpoint(self):
+        with Store(self.cfg.db_path) as store:
+            before = store.count_ignorable()
+        res = self.post("/api/ignore_safe", {})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["deleted"], before)
+        with Store(self.cfg.db_path) as store:
+            self.assertIsNotNone(store.item("t1"))  # 高危的还在
+            seed(store)
+
+    def test_block_without_confirm_refused(self):
+        res = self.post(
+            "/api/action", {"item_id": "t1", "action": "block", "confirm": False}
+        )
+        self.assertFalse(res["ok"])
+        self.assertIn("确认", res["message"])
+
+    # —— 采集上报 ——
+    def _ingest(self, payload, headers=None):
+        req = urllib.request.Request(
+            self.url("/api/ingest"),
+            data=json.dumps(payload).encode(),
+            headers={"content-type": "application/json", **(headers or {})},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read().decode())
+
+    def test_ping_without_token(self):
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{self.port}/api/ping", timeout=5
+        ) as resp:
+            data = json.loads(resp.read().decode())
+        self.assertTrue(data["ok"])
+        self.assertFalse(data["auth"])  # 没带口令
+
+    def test_ping_reports_token_state(self):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/ping",
+            headers={"X-Maggot-Token": "maggot-local"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode())
+        self.assertTrue(data["auth"])
+
+        bad = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/ping",
+            headers={"X-Maggot-Token": "wrong"},
+        )
+        with urllib.request.urlopen(bad, timeout=5) as resp:
+            data = json.loads(resp.read().decode())
+        self.assertFalse(data["auth"])
+
+    def test_ingest_with_bridge_token(self):
+        res = self._ingest(
+            {"items": [{"id": "ing1", "text": "谢谢你的分享", "screen_name": "friend"}]},
+            {"X-Maggot-Token": "maggot-local"},
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["added"], 1)
+        self.assertEqual(res["classified"], 1)
+        with Store(self.cfg.db_path) as store:
+            item = store.item("ing1")
+        self.assertIsNotNone(item)
+        self.assertEqual(item["suggested"], "ignore")
+
+    def test_ingest_rejects_untrusted(self):
+        # 不带 Origin、不带口令、也不带界面 token
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/ingest",
+            data=json.dumps({"items": []}).encode(),
+            headers={"content-type": "application/json"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+
+    def test_ingest_from_x_origin(self):
+        res = self._ingest(
+            {"items": [{"id": "ing2", "text": "路过看看", "screen_name": "passer"}]},
+            {"Origin": "https://x.com"},
+        )
+        self.assertTrue(res["ok"], res)
+
+    def test_ingest_sets_me(self):
+        try:
+            res = self._ingest(
+                {"items": [], "me": "ingest_me"},
+                {"X-Maggot-Token": "maggot-local"},
+            )
+            self.assertTrue(res["ok"], res)
+            with Store(self.cfg.db_path) as store:
+                self.assertEqual(store.me(), "ingest_me")
+        finally:
+            with Store(self.cfg.db_path) as store:
+                store.set_meta("me", "me_user")
+
+    def test_ingest_dedupes(self):
+        payload = {"items": [{"id": "dup1", "text": "重复", "screen_name": "x"}]}
+        first = self._ingest(payload, {"X-Maggot-Token": "maggot-local"})
+        second = self._ingest(payload, {"X-Maggot-Token": "maggot-local"})
+        self.assertEqual(first["added"], 1)
+        self.assertEqual(second["added"], 0)
+
+    def test_tags_and_author_url(self):
+        data = self.get("/api/items?only=all")
+        t1 = next(i for i in data["items"] if i["id"] == "t1")
+        self.assertTrue(t1["tags"])
+        labels = [t["label"] for t in t1["tags"]]
+        self.assertTrue(any("跨" in label for label in labels), labels)
+        # 标签里也不能出现原文
+        self.assertFalse(any("跨畜" in label for label in labels), labels)
+        self.assertEqual(t1["author_url"], "https://x.com/bad_guy")
+
+    def test_sort_by_time_uses_imported_at(self):
+        """按收入时间排：后采到的老推文也要排在上面。"""
+        data = self.get("/api/items?only=all&sort=time")
+        stamps = [i["imported_raw"] for i in data["items"]]
+        self.assertEqual(stamps, sorted(stamps, reverse=True), data["items"])
+
+    def test_sort_by_posted_time(self):
+        data = self.get("/api/items?only=all&sort=posted")
+        stamps = [i["ts"] or "" for i in data["items"]]
+        self.assertEqual(stamps, sorted(stamps, reverse=True))
+
+    def test_sort_by_level(self):
+        data = self.get("/api/items?only=all&sort=level")
+        ranks = [i["level_rank"] for i in data["items"]]
+        self.assertEqual(ranks, sorted(ranks, reverse=True))
+
+    def test_items_carry_labels_and_level(self):
+        data = self.get("/api/items?only=all")
+        t1 = next(i for i in data["items"] if i["id"] == "t1")
+        self.assertIn("labels", t1)
+        self.assertIn(t1["level"], ("低", "中", "高"))
+        self.assertIn("name", t1)
+        self.assertIn("avatar", t1)
+
+    # —— 处理记录 ——
+    def test_action_log_records_evidence(self):
+        self.post("/api/action", {"item_id": "t1", "action": "block", "confirm": True})
+        data = self.get("/api/actions")
+        self.assertTrue(data["ok"], data)
+        entry = next((i for i in data["items"] if i["tweet_id"] == "t1"), None)
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry["screen_name"], "bad_guy")
+        self.assertEqual(entry["score"], 8.0)
+        self.assertIn("顺蛆", entry["labels"])
+        self.assertIn("跨", entry["reason"])      # 原因里带命中的词
+        self.assertIn("跨", entry["text"])        # 言论（打码后）
+        self.assertFalse(entry["dry_run"])        # 默认真执行
+        self.assertGreaterEqual(data["stats"]["blocked_times"], 1)
+
+    def test_action_log_masks_text(self):
+        self.post("/api/action", {"item_id": "t1", "action": "block", "confirm": True})
+        data = self.get("/api/actions")
+        entry = next(i for i in data["items"] if i["tweet_id"] == "t1")
+        self.assertNotIn("跨畜", entry["text"])
+
+    # —— 清空 ——
+    def test_clear_safe_keeps_actionable(self):
+        with Store(self.cfg.db_path) as store:
+            before = store.stats()["items"]
+            safe = store.count_ignorable()
+        res = self.post("/api/clear", {"scope": "safe"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["deleted"], safe)
+        with Store(self.cfg.db_path) as store:
+            self.assertEqual(store.stats()["items"], before - safe)
+            # 建议拉黑 / 待复核 的还在
+            self.assertIsNotNone(store.item("t1"))
+            seed(store)
+
+    def test_clear_all(self):
+        res = self.post("/api/clear", {"scope": "all"})
+        self.assertTrue(res["ok"], res)
+        with Store(self.cfg.db_path) as store:
+            self.assertEqual(store.stats()["items"], 0)
+            self.assertEqual(store.stats()["accounts"], 0)
+            seed(store)  # 后面的用例还要用
+
+    def test_clear_rejects_bad_scope(self):
+        res = self.post("/api/clear", {"scope": "everything"})
+        self.assertFalse(res["ok"])
+
+    def test_items_carry_import_time(self):
+        data = self.get("/api/items?only=all")
+        self.assertTrue(all("imported" in i for i in data["items"]))
+
+    # —— 粘贴导入 ——
+    def test_paste_import(self):
+        payload = {
+            "text": '{"items":[{"id":"p1","text":"无脑爱国 大是大非","screen_name":"pink"}]}'
+        }
+        res = self.post("/api/paste", payload)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["parsed"], 1)
+        self.assertEqual(res["added"], 1)
+        self.assertEqual(res["classified"], 1)
+
+        again = self.post("/api/paste", payload)
+        self.assertTrue(again["ok"], again)
+        self.assertEqual(again["added"], 0)
+        self.assertEqual(again["duplicate"], 1)
+
+    def test_paste_tab_separated(self):
+        res = self.post("/api/paste", {"text": "@bob\t你说得对\n@amy\t确实"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["parsed"], 2)
+        self.assertEqual(res["added"], 2)
+
+    def test_paste_empty(self):
+        res = self.post("/api/paste", {"text": "   "})
+        self.assertFalse(res["ok"])
+
+    # —— 词库 ——
+    def test_lexicon_add_and_delete(self):
+        add = self.post(
+            "/api/lexicon",
+            {
+                "action": "add",
+                "entry": {
+                    "pattern": "测试专用词",
+                    "category": "custom",
+                    "tier": "harassment",
+                    "kind": "substring",
+                    "weight": 3.0,
+                },
+            },
+        )
+        self.assertTrue(add["ok"], add)
+
+        state = self.get("/api/lexicon")
+        patterns = [e["pattern"] for e in state["custom"]]
+        self.assertIn("测试专用词", patterns)
+        entry_id = next(e["id"] for e in state["custom"] if e["pattern"] == "测试专用词")
+
+        removed = self.post("/api/lexicon", {"action": "delete", "id": entry_id})
+        self.assertTrue(removed["ok"], removed)
+        state = self.get("/api/lexicon")
+        self.assertNotIn("测试专用词", [e["pattern"] for e in state["custom"]])
+
+    def test_lexicon_add_changes_scores(self):
+        self.post(
+            "/api/paste",
+            {"text": '{"items":[{"id":"lex1","text":"这是我的测试暗号别乱传","screen_name":"x"}]}'},
+        )
+        with Store(self.cfg.db_path) as store:
+            before = store.item("lex1")["score"]
+
+        add = self.post(
+            "/api/lexicon",
+            {
+                "action": "add",
+                "entry": {
+                    "pattern": "测试暗号",
+                    "category": "custom",
+                    "tier": "harassment",
+                    "kind": "substring",
+                    "weight": 5.0,
+                },
+            },
+        )
+        self.assertTrue(add["ok"], add)
+        with Store(self.cfg.db_path) as store:
+            after = store.item("lex1")["score"]
+        self.assertGreater(after, before)
+        self.assertGreaterEqual(after, 4.5)
+
+        state = self.get("/api/lexicon")
+        for entry in state["custom"]:
+            self.post("/api/lexicon", {"action": "delete", "id": entry["id"]})
+
+    def test_lexicon_rejects_empty_word(self):
+        res = self.post("/api/lexicon", {"action": "add", "entry": {"pattern": "   "}})
+        self.assertFalse(res["ok"])
+
+    # —— 自己的发言 ——
+    def test_ingest_skips_my_own_posts(self):
+        res = self._ingest(
+            {"items": [{"id": "self1", "text": "我自己的话", "screen_name": "me_user"}]},
+            {"X-Maggot-Token": "maggot-local"},
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["added"], 0)
+        self.assertEqual(res["skipped_self"], 1)
+        with Store(self.cfg.db_path) as store:
+            self.assertIsNone(store.item("self1"))
+
+    def test_paste_skips_my_own_posts(self):
+        res = self.post("/api/paste", {"text": "@me_user\t我自己的回复"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["skipped_self"], 1)
+
+    def test_ingest_skips_all_my_accounts(self):
+        with Store(self.cfg.db_path) as store:
+            store.set_my_handles(["me_user", "alt_one"])
+        try:
+            res = self._ingest(
+                {"items": [{"id": "alt1", "text": "我的小号发的", "screen_name": "alt_one"}]},
+                {"X-Maggot-Token": "maggot-local"},
+            )
+            self.assertEqual(res["skipped_self"], 1)
+            self.assertEqual(res["added"], 0)
+        finally:
+            with Store(self.cfg.db_path) as store:
+                store.set_my_handles(["me_user"])
+
+    def test_paste_skips_all_my_accounts(self):
+        with Store(self.cfg.db_path) as store:
+            store.set_my_handles(["me_user", "alt_two"])
+        try:
+            res = self.post("/api/paste", {"text": "@alt_two\t我的小号"})
+            self.assertEqual(res["skipped_self"], 1)
+        finally:
+            with Store(self.cfg.db_path) as store:
+                store.set_my_handles(["me_user"])
+
+    def test_restore_actioned_item(self):
+        self.post("/api/action", {"item_id": "t1", "action": "block", "confirm": True})
+        with Store(self.cfg.db_path) as store:
+            self.assertEqual(store.item("t1")["status"], "actioned")
+        res = self.post("/api/action", {"item_id": "t1", "action": "restore"})
+        self.assertTrue(res["ok"], res)
+        with Store(self.cfg.db_path) as store:
+            self.assertEqual(store.item("t1")["status"], "new")
+
+    def test_restore_ignored_item(self):
+        self.post("/api/action", {"item_id": "t2", "action": "ignore"})
+        res = self.post("/api/action", {"item_id": "t2", "action": "restore"})
+        self.assertTrue(res["ok"], res)
+        with Store(self.cfg.db_path) as store:
+            self.assertIsNotNone(store.item("t2"))
+
+    def test_handled_tab_marks_items_restorable(self):
+        self.post("/api/action", {"item_id": "t2", "action": "ignore"})
+        try:
+            data = self.get("/api/items?only=handled")
+            row = next(i for i in data["items"] if i["id"] == "t2")
+            self.assertTrue(row["restorable"])
+        finally:
+            # 别把 t2 留在回收站里，后面的用例还要用它
+            self.post("/api/action", {"item_id": "t2", "action": "restore"})
+
+    # —— 首次设置 cookie ——
+    def test_setup_saves_cookies(self):
+        res = self.post(
+            "/api/setup",
+            {"cookies": "auth_token=abc; ct0=def; twid=u%3D1234567", "handle": "me_user"},
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["user_id"], "1234567")
+        self.assertTrue(Path(self.cfg.cookies_path).exists())
+        with Store(self.cfg.db_path) as store:
+            self.assertIn("me_user", store.my_handles())
+
+    def test_setup_rejects_incomplete_cookie(self):
+        res = self.post("/api/setup", {"cookies": "auth_token=abc"})
+        self.assertFalse(res["ok"])
+        self.assertIn("ct0", res["message"])
+
+    def test_setup_rejects_empty(self):
+        res = self.post("/api/setup", {"cookies": "  "})
+        self.assertFalse(res["ok"])
+
+    def test_state_carries_me_profile(self):
+        self._ingest(
+            {
+                "items": [],
+                "me": "me_user",
+                "me_profile": {
+                    "name": "阿我",
+                    "avatar": "https://pbs.twimg.com/profile_images/1/a.jpg",
+                    "screen_name": "me_user",
+                },
+            },
+            {"X-Maggot-Token": "maggot-local"},
+        )
+        s = self.get("/api/state")
+        self.assertEqual(s["me_name"], "阿我")
+        self.assertIn("profile_images", s["me_avatar"])
+        for key in ("me_id", "needs_cookies", "nolink"):
+            self.assertIn(key, s)
+
+    def test_purge_nolink(self):
+        with Store(self.cfg.db_path) as store:
+            store.add_item(
+                Item(
+                    id="nolink1",
+                    text="没有推文链接的条目",
+                    author=Author(id="u_nl", screen_name="nl_guy"),
+                    url="https://x.com/nl_guy",
+                )
+            )
+        res = self.post("/api/purge_nolink", {})
+        self.assertTrue(res["ok"], res)
+        with Store(self.cfg.db_path) as store:
+            self.assertIsNone(store.item("nolink1"))
+            # 有 status 链接的不动
+            self.assertIsNotNone(store.item("t1"))
+
+    def test_batch_restore_ignored(self):
+        self.post("/api/action", {"item_id": "t3", "action": "ignore"})
+        with Store(self.cfg.db_path) as store:
+            self.assertIsNone(store.item("t3"))
+        res = self.post("/api/batch", {"action": "restore", "ids": ["t3"]})
+        self.assertTrue(res["ok"], res)
+        with Store(self.cfg.db_path) as store:
+            self.assertIsNotNone(store.item("t3"))
+            self.assertEqual(store.item("t3")["status"], "new")
+
+    def test_batch_restore_actioned(self):
+        self.post("/api/action", {"item_id": "t1", "action": "block", "confirm": True})
+        res = self.post("/api/batch", {"action": "restore", "ids": ["t1"]})
+        self.assertTrue(res["ok"], res)
+        with Store(self.cfg.db_path) as store:
+            self.assertEqual(store.item("t1")["status"], "new")
+
+    # —— 批量 ——
+    def test_batch_ignore_deletes(self):
+        res = self.post("/api/batch", {"action": "ignore", "ids": ["t1", "t2"]})
+        self.assertTrue(res["ok"])
+        with Store(self.cfg.db_path) as store:
+            self.assertIsNone(store.item("t1"))
+            self.assertIsNone(store.item("t2"))
+            seed(store)
+
+    def test_batch_block_runs_in_background(self):
+        res = self.post(
+            "/api/batch", {"action": "block", "ids": ["t1", "t2"], "confirm": True}
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(res.get("async"))
+        deadline = time.time() + 10
+        job = None
+        while time.time() < deadline:
+            job = self.get("/api/job")["job"]
+            if job and not job["running"]:
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(job)
+        self.assertFalse(job["running"])
+        self.assertGreaterEqual(job["ok"], 1)
+        self.assertGreaterEqual(job["skipped"], 1)  # t2 是观点类，拉黑被挡
+
+    def test_batch_requires_selection(self):
+        res = self.post("/api/batch", {"action": "mute", "ids": []})
+        self.assertFalse(res["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()

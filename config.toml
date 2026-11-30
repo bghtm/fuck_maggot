@@ -1,0 +1,49 @@
+# 蛆除打辱：蛆虫扫地机 —— 运行配置
+# 改这里的值，重启命令即生效。所有相对路径相对项目根目录。
+
+[general]
+data_dir = "data"
+lexicon = "lexicon.toml"
+cookies = "secrets/cookies.json"
+timezone = "Asia/Shanghai"
+
+[fetch]
+lookback_days = 7
+max_items = 500
+
+[bridge]
+# 油猴采集器往本机界面送数据用的端口和口令。
+# 改了之后，油猴面板里的「端口/口令」也要同步改（点面板上的「设置」）。
+# 这个口令不是密钥——它就是"本机约定值"，防的是别的网页乱灌数据。
+token = "maggot-local"
+port = 8765
+
+[rules]
+# 进入「复核队列」的门槛（分）
+min_score_review = 2.0
+# 可以建议「拉黑」的门槛（分）。再高也必须人工 --yes 才执行。
+min_score_block = 6.0
+require_confirmation = true
+
+[actions]
+# 静音已移除（allow_mute 保留只为兼容老配置，改了也没用）
+allow_mute = false
+allow_block = true
+# 批量举报不上线：一方面是这个工位不做，另一方面自动举报是平台明确禁止的行为
+allow_report = false
+# 默认就是真执行（界面上不再有"真执行"开关）。命令行想干跑用 apply --dry-run。
+dry_run = false
+# 两次真实动作之间的间隔秒数。调小 = 更快，但更容易被风控；别低于 1.5
+rate_limit_seconds = 2.0
+# 每天真实动作的次数上限
+daily_cap = 40
+
+[weights]
+lexicon = 1.0
+repeat = 1.8
+bot = 0.9
+multi_category = 1.2
+# 弱黑话（跨区/跨出这类）+ 辱骂词挤在同一句时的加成；同时会把条目锁成「不可忽略」
+dogwhistle = 2.0
+# 观点类词条（tier = "opinion"）的折扣：它们只能把人送进复核队列，永远不能直接触发拉黑
+opinion = 0.7

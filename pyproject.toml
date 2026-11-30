@@ -1,0 +1,25 @@
+﻿[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fuck-maggot"
+version = "0.3.0"
+description = "铔嗛櫎鎵撹颈锛氳泦铏壂鍦版満 鈥?璇勮鍖?閫氱煡鐨勬湰鍦板彲澶嶆牳娓呮壂鍣紙榛樿鍙銆侀粯璁ゅ共璺戯級"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+fuck-maggot = "fuck_maggot.cli:main"
+
+[tool.setuptools]
+packages = ["fuck_maggot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+

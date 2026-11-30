@@ -1,0 +1,54 @@
+# 这是 config.toml 的注释版副本，用来查每个键的含义。
+# 想重置配置：把本文件复制成 config.toml 即可。
+
+[general]
+# 数据库、导出、日志的落脚点（相对根目录）
+data_dir = "data"
+# 词表文件；不存在时用内置默认词表
+lexicon = "lexicon.toml"
+# 浏览器导出的 cookie JSON（务必加进 .gitignore，已经加了）
+cookies = "secrets/cookies.json"
+# 只影响报告里显示的时间
+timezone = "Asia/Shanghai"
+
+[fetch]
+# 只关心最近 N 天的内容
+lookback_days = 7
+# 单次抓取上限，防手滑
+max_items = 500
+
+[bridge]
+# 油猴采集器往本机界面送数据用的端口和口令。
+# 改完必须去油猴面板点「设置端口/口令」改成一样的，否则收不到数据。
+# 口令不是密钥 —— 它是"本机约定值"，用来挡住别的网页往你的库里灌数据。
+token = "maggot-local"
+port = 8765
+
+[rules]
+# 分数 >= min_score_review  → 进复核队列（suggested = review）
+# 分数 >= min_score_block   → 建议拉黑（suggested = block，仍需人工确认）
+min_score_review = 2.0
+min_score_block = 6.0
+# 执行动作前是否必须传 --yes
+require_confirmation = true
+
+[actions]
+# 允许的动作白名单。静音（mute）已按需求移除，allow_mute 只为兼容旧配置保留。
+allow_mute = false
+allow_block = true
+# report 默认 false，代码里也不会提供批量举报实现。
+allow_report = false
+# 默认就是真执行（界面没有"真执行"开关了）；命令行想干跑用 apply --dry-run
+dry_run = false
+# 两次真实动作之间的间隔秒数。调小更快，但更容易被风控；别低于 1.5
+rate_limit_seconds = 2.0
+# 每天真实动作的次数上限
+daily_cap = 40
+
+[weights]
+# 各信号族的倍率。调大 = 更敏感。
+lexicon = 1.0          # 词表命中
+repeat = 1.8           # 同一个人在库里已有劣迹
+bot = 0.9              # 机器人特征
+multi_category = 1.2   # 同时命中多个类别的额外加成
+opinion = 0.7          # 观点类词条的折扣系数（0.7 → 一条 3 分的观点词 = 2.1 分，刚好进队列）

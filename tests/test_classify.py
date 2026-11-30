@@ -1,0 +1,382 @@
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from fuck_maggot.classify import Classifier, bot_heuristics, normalize, squeeze
+from fuck_maggot.lexicon import parse_entries
+from fuck_maggot.models import Author, Item
+
+NOW = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+
+
+def entries(*specs):
+    got, warnings = parse_entries(list(specs))
+    assert not warnings, warnings
+    return got
+
+
+def make_item(text, author=None, item_id="t1"):
+    return Item(
+        id=item_id,
+        text=text,
+        author=author or Author(id="u1", screen_name="u1"),
+        created_at=NOW,
+    )
+
+
+class NormalizeTests(unittest.TestCase):
+    def test_squeeze_removes_padding(self):
+        self.assertEqual(squeeze(normalize("跨 畜")), "跨畜")
+        self.assertEqual(squeeze(normalize("跨.畜")), "跨畜")
+        self.assertEqual(squeeze(normalize("跨\u200b畜")), "跨畜")
+        self.assertEqual(squeeze(normalize("跨*畜")), "跨畜")
+
+    def test_nfkc_lowercases(self):
+        self.assertEqual(normalize("TRANNy"), "tranny")
+        self.assertEqual(normalize("ＡＢＣ"), "abc")
+
+
+class LexiconMatchTests(unittest.TestCase):
+    def setUp(self):
+        self.entries = entries(
+            {
+                "id": "zh.kuachu",
+                "category": "transphobia",
+                "tier": "harassment",
+                "kind": "substring",
+                "pattern": "跨畜",
+                "weight": 5.0,
+            },
+            {
+                "id": "en.rope",
+                "category": "threat",
+                "tier": "harassment",
+                "kind": "word",
+                "pattern": "rope",
+                "weight": 3.0,
+            },
+        )
+        self.clf = Classifier(self.entries)
+
+    def test_substring_hit(self):
+        verdict = self.clf.classify(make_item("你们这些跨畜"))
+        self.assertEqual(verdict.harassment, 5.0)
+        self.assertEqual(verdict.suggested, "review")
+
+    def test_obfuscated_still_hits(self):
+        for text in ("跨 畜", "跨.畜", "跨\u200b畜", "跨*畜"):
+            verdict = self.clf.classify(make_item(text))
+            self.assertGreaterEqual(verdict.harassment, 5.0, text)
+
+    def test_obfuscated_gets_bonus(self):
+        clean = self.clf.classify(make_item("跨畜"))
+        dotted = self.clf.classify(make_item("跨.畜"))
+        self.assertGreater(dotted.harassment, clean.harassment)
+
+    def test_word_boundary_no_false_positive(self):
+        # europe 里含 rope，但按词边界不该命中
+        verdict = self.clf.classify(make_item("I lived in Europe for a year"))
+        self.assertEqual(verdict.harassment, 0.0)
+
+    def test_word_hit(self):
+        verdict = self.clf.classify(make_item("go rope yourself"))
+        self.assertGreaterEqual(verdict.harassment, 3.0)
+
+    def test_benign_is_zero(self):
+        verdict = self.clf.classify(make_item("谢谢你的分享，学到了"))
+        self.assertEqual(verdict.score, 0.0)
+        self.assertEqual(verdict.suggested, "ignore")
+        self.assertEqual(verdict.signals, [])
+
+
+class OpinionTierTests(unittest.TestCase):
+    def setUp(self):
+        self.entries = entries(
+            {
+                "id": "op.laobao",
+                "category": "opinion",
+                "tier": "opinion",
+                "kind": "substring",
+                "pattern": "劳保跨",
+                "weight": 3.0,
+            }
+        )
+
+    def test_opinion_lands_in_review(self):
+        verdict = Classifier(self.entries).classify(make_item("我觉得劳保跨那套说法站不住"))
+        self.assertEqual(verdict.harassment, 0.0)
+        self.assertGreater(verdict.opinion, 0.0)
+        self.assertEqual(verdict.suggested, "review")
+        self.assertTrue(verdict.opinion_only)
+
+    def test_opinion_can_never_suggest_block(self):
+        huge = entries(
+            {
+                "id": "op.big",
+                "category": "opinion",
+                "tier": "opinion",
+                "kind": "substring",
+                "pattern": "自恨跨",
+                "weight": 20.0,
+            }
+        )
+        verdict = Classifier(huge).classify(make_item("自恨跨 自恨跨 自恨跨"))
+        self.assertEqual(verdict.harassment, 0.0)
+        self.assertGreater(verdict.score, 6.0)
+        # 分够了，但只因为它来自观点词 —— 依旧不许建议拉黑
+        self.assertEqual(verdict.suggested, "review")
+
+
+class ScoreStackingTests(unittest.TestCase):
+    def test_multi_category_bonus(self):
+        ents = entries(
+            {"id": "a", "category": "slur", "tier": "harassment",
+             "kind": "substring", "pattern": "跨畜", "weight": 2.0},
+            {"id": "b", "category": "threat", "tier": "harassment",
+             "kind": "substring", "pattern": "去死", "weight": 2.0},
+        )
+        verdict = Classifier(ents).classify(make_item("跨畜去死"))
+        self.assertAlmostEqual(verdict.harassment, 5.2, places=2)  # 4.0 + 1.2 加成
+        self.assertIn("multi_category", verdict.codes)
+
+    def test_repeat_offender_bonus(self):
+        ents = entries(
+            {"id": "a", "category": "slur", "tier": "harassment",
+             "kind": "substring", "pattern": "人妖", "weight": 4.0}
+        )
+        clf = Classifier(ents)
+        first = clf.classify(make_item("人妖"), prior_hostile=0)
+        third = clf.classify(make_item("人妖"), prior_hostile=2)
+        self.assertAlmostEqual(first.harassment, 4.0, places=2)
+        self.assertAlmostEqual(third.harassment, 4.0 + 3.6, places=2)  # repeat 1.8 × 2
+        self.assertIn("repeat", third.codes)
+
+    def test_repeat_bonus_capped(self):
+        ents = entries(
+            {"id": "a", "category": "slur", "tier": "harassment",
+             "kind": "substring", "pattern": "人妖", "weight": 1.0}
+        )
+        clf = Classifier(ents)
+        capped = clf.classify(make_item("人妖"), prior_hostile=50)
+        expected = 1.0 + 1.8 * 3
+        self.assertAlmostEqual(capped.harassment, expected, places=2)
+
+
+class BotHeuristicTests(unittest.TestCase):
+    def test_fresh_empty_account_scores(self):
+        author = Author(
+            id="1",
+            screen_name="abc12345678",
+            followers=0,
+            following=900,
+            tweets=2,
+            created_at=NOW - timedelta(days=5),
+            default_avatar=True,
+        )
+        score, reasons = bot_heuristics(author, NOW)
+        self.assertGreaterEqual(score, 0.6)
+        self.assertTrue(reasons)
+
+    def test_established_account_is_clean(self):
+        author = Author(
+            id="2",
+            screen_name="someone_nice",
+            followers=1200,
+            following=300,
+            tweets=5000,
+            created_at=datetime(2015, 1, 1, tzinfo=timezone.utc),
+            bio="hi",
+        )
+        score, reasons = bot_heuristics(author, NOW)
+        self.assertEqual(score, 0.0)
+        self.assertEqual(reasons, [])
+
+    def test_unknown_author_is_not_penalized(self):
+        score, reasons = bot_heuristics(Author(id="3", screen_name="x"), NOW)
+        self.assertEqual(score, 0.0)
+        self.assertEqual(reasons, [])
+
+
+class ThresholdTests(unittest.TestCase):
+    def test_custom_thresholds(self):
+        ents = entries(
+            {"id": "a", "category": "slur", "tier": "harassment",
+             "kind": "substring", "pattern": "跨畜", "weight": 3.0}
+        )
+        low = Classifier(ents, min_score_review=1.0, min_score_block=3.0)
+        high = Classifier(ents, min_score_review=5.0, min_score_block=9.0)
+        self.assertEqual(low.classify(make_item("跨畜")).suggested, "block")
+        self.assertEqual(high.classify(make_item("跨畜")).suggested, "ignore")
+
+
+class NationalismTests(unittest.TestCase):
+    def test_default_lexicon_ships_nationalism_as_opinion(self):
+        from fuck_maggot.lexicon import default_entries
+
+        entries = default_entries()
+        nat = [e for e in entries if e.category == "nationalism"]
+        self.assertTrue(nat, "词表里应该有 nationalism 类别")
+        self.assertTrue(all(e.tier == "opinion" for e in nat))
+
+    def test_nationalism_never_blocks(self):
+        from fuck_maggot.lexicon import default_entries
+
+        clf = Classifier(default_entries())
+        item = make_item("无脑爱国 大是大非 屁股歪 递刀子 非蠢即坏")
+        verdict = clf.classify(item)
+        self.assertEqual(verdict.harassment, 0.0)
+        self.assertGreater(verdict.opinion, 0.0)
+        self.assertEqual(verdict.suggested, "review")
+        self.assertTrue(verdict.opinion_only)
+
+    def test_slur_tier_still_can_stack(self):
+        """汉奸/卖国贼 是扣帽子式辱骂，属行为层，能叠加但有上限。"""
+        from fuck_maggot.lexicon import default_entries
+
+        clf = Classifier(default_entries())
+        verdict = clf.classify(make_item("你就是个汉奸卖国贼"))
+        self.assertGreater(verdict.harassment, 0.0)
+        self.assertNotEqual(verdict.suggested, "block")  # 单条不够 6 分
+
+
+class KuaAndProfanityTests(unittest.TestCase):
+    """「跨」前缀黑话 + 中文骂人词。重点是别把正常用法误伤。"""
+
+    def setUp(self):
+        from fuck_maggot.lexicon import default_entries
+
+        self.clf = Classifier(default_entries())
+
+    def test_kua_pinyin_obfuscation(self):
+        for text in ("跨chu", "跨 chù", "这个跨chu又来了"):
+            verdict = self.clf.classify(make_item(text))
+            self.assertGreaterEqual(verdict.harassment, 4.5, text)
+
+    def test_kua_suffix_slur(self):
+        for text in ("这个跨子又来了", "跨蛆滚", "跨➗"):
+            verdict = self.clf.classify(make_item(text))
+            self.assertGreaterEqual(verdict.harassment, 4.5, text)
+
+    def test_kuaqu_is_only_weak_evidence(self):
+        verdict = self.clf.classify(make_item("明天跨区搬家，东西有点多"))
+        self.assertLess(verdict.score, 2.0)
+        self.assertEqual(verdict.suggested, "ignore")
+
+    def test_kuachu_is_only_weak_evidence(self):
+        verdict = self.clf.classify(make_item("勇敢跨出舒适区"))
+        self.assertLess(verdict.score, 2.0)
+
+    def test_profanity_each_reaches_review(self):
+        cases = {"婊子": 4.0, "傻逼": 3.5, "傻b": 3.5, "脑残": 3.0, "死妈": 4.0}
+        for text, floor in cases.items():
+            verdict = self.clf.classify(make_item(text))
+            self.assertGreaterEqual(verdict.harassment, floor, text)
+            self.assertEqual(verdict.suggested, "review", text)
+
+    def test_profanity_cluster_is_capped_per_category(self):
+        verdict = self.clf.classify(make_item("傻逼 婊子 死妈"))
+        self.assertAlmostEqual(verdict.harassment, 4.5, places=2)
+        self.assertEqual(verdict.suggested, "review")
+
+    def test_profanity_plus_transphobia_blocks(self):
+        verdict = self.clf.classify(make_item("跨畜 傻逼"))
+        self.assertGreaterEqual(verdict.harassment, 6.0)
+        self.assertEqual(verdict.suggested, "block")
+
+    def test_nt_is_weak_because_of_windows_nt(self):
+        verdict = self.clf.classify(make_item("Windows NT 内核"))
+        self.assertLess(verdict.score, 2.0)
+
+
+class LabelTests(unittest.TestCase):
+    """可疑标签：粉蛆 / 劳保 / 自恨 / 仇恨。"""
+
+    def setUp(self):
+        from fuck_maggot.lexicon import default_entries
+
+        self.clf = Classifier(default_entries())
+
+    def test_nationalist_slur_is_pink(self):
+        verdict = self.clf.classify(make_item("你这个汉奸"))
+        self.assertEqual(verdict.labels, ["粉蛆"])
+
+    def test_nationalism_marker_gets_pink_only(self):
+        verdict = self.clf.classify(make_item("大是大非面前你站哪边"))
+        self.assertEqual(verdict.labels, ["粉蛆"])
+        self.assertEqual(verdict.harassment, 0.0)
+
+    def test_antitrans_slur_is_shun(self):
+        """反跨辱骂 → 顺蛆（不再额外叠仇恨）。"""
+        verdict = self.clf.classify(make_item("跨畜"))
+        self.assertEqual(verdict.labels, ["顺蛆"])
+        self.assertGreater(verdict.harassment, 0.0)
+
+    def test_laobao_label(self):
+        verdict = self.clf.classify(make_item("劳保跨那套说法站不住"))
+        self.assertEqual(verdict.labels, ["劳保"])
+
+    def test_selfhate_nouns_are_not_sensitive(self):
+        """自恨跨 / truscum 这类只是描述性名词，不该当成敏感词。"""
+        for text in ("truscum 又来指导了", "自恨跨又在跳", "transmed 那套说法"):
+            verdict = self.clf.classify(make_item(text))
+            self.assertEqual(verdict.score, 0.0, text)
+            self.assertEqual(verdict.labels, [], text)
+            self.assertNotEqual(verdict.suggested, "block", text)
+
+    def test_generic_profanity_is_hate(self):
+        verdict = self.clf.classify(make_item("你就是个婊子"))
+        self.assertEqual(verdict.labels, ["仇恨"])
+
+    def test_benign_has_no_labels(self):
+        verdict = self.clf.classify(make_item("谢谢你的分享"))
+        self.assertEqual(verdict.labels, [])
+
+    def test_xiaofenhong_is_not_a_keyword(self):
+        from fuck_maggot.lexicon import default_entries
+
+        patterns = {e.pattern for e in default_entries()}
+        self.assertNotIn("小粉红", patterns)
+
+    def test_national_slurs_present(self):
+        from fuck_maggot.lexicon import default_entries
+
+        patterns = {e.pattern for e in default_entries()}
+        for word in ("殖人", "反贼", "汉奸", "卖国贼", "慕洋犬", "双标狗"):
+            self.assertIn(word, patterns, word)
+
+
+class DogwhistleTests(unittest.TestCase):
+    """弱黑话（跨区/跨出）+ 辱骂同现 → 加分且锁定为不可忽略。"""
+
+    def setUp(self):
+        from fuck_maggot.lexicon import default_entries
+
+        self.clf = Classifier(default_entries())
+
+    def test_weak_word_alone_is_ignorable(self):
+        verdict = self.clf.classify(make_item("明天跨区搬家，东西有点多"))
+        self.assertFalse(verdict.locked)
+        self.assertEqual(verdict.suggested, "ignore")
+
+    def test_weak_word_plus_abuse_is_locked(self):
+        verdict = self.clf.classify(make_item("你这种跨区就是傻逼"))
+        self.assertTrue(verdict.locked)
+        self.assertIn("dogwhistle", verdict.codes)
+        self.assertNotEqual(verdict.suggested, "ignore")
+        self.assertGreaterEqual(verdict.harassment, 6.0)
+
+    def test_locked_never_lands_in_ignore(self):
+        # 弱词 + 一个很轻的辱骂，总分不高，但锁定后至少进复核
+        ents = entries(
+            {"id": "w", "category": "transphobia", "tier": "harassment",
+             "kind": "substring", "pattern": "跨区", "weight": 1.5},
+            {"id": "m", "category": "slur", "tier": "harassment",
+             "kind": "substring", "pattern": "傻", "weight": 2.0},
+        )
+        clf = Classifier(ents, min_score_review=2.0, min_score_block=99.0)
+        verdict = clf.classify(make_item("跨区傻"))
+        self.assertTrue(verdict.locked)
+        self.assertEqual(verdict.suggested, "review")
+
+
+if __name__ == "__main__":
+    unittest.main()
