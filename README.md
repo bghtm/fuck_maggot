@@ -152,6 +152,9 @@ python --version
 **方式一（推荐）**：界面上点右上角你自己的头像 → 粘贴 → 保存。
 只要粘 `Cookie` 那一整行，或者只填 `auth_token` 和 `ct0` 两项。
 
+**更省事**：装 v0.12 的采集器，它会用油猴的 `GM_cookie` 权限**自动**把登录状态推过来
+（`auth_token` 是 HttpOnly，页面 JS 读不到，但扩展能读）。一次都不用手动粘。
+
 **方式二**：手动放 `secrets\cookies.json`：
 
 ```json

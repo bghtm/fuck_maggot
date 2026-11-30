@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         蛆除打辱 · 采集器（自动上报）
 // @namespace    fuck_maggot
-// @version      0.11.0
+// @version      0.12.0
 // @description  只读页面，把通知/回复自动送到本地软件。不发任何写请求，不碰 cookie。
 // @author       you
 // @match        https://x.com/*
@@ -11,6 +11,7 @@
 // @grant        GM_setClipboard
 // @grant        GM_registerMenuCommand
 // @grant        GM_xmlhttpRequest
+// @grant        GM_cookie
 // @connect      127.0.0.1
 // @connect      localhost
 // @run-at       document-idle
@@ -378,6 +379,71 @@
     return out;
   }
 
+  // ———————— 把登录状态同步给本机软件 ————————
+  // auth_token 是 HttpOnly，页面 JS 读不到；但油猴有 GM_cookie（扩展的 cookies 权限），
+  // 能读到。这样就不用你手动去 F12 里复制了。
+  async function gmCookieList(name) {
+    const api =
+      (typeof GM_cookie !== "undefined" && GM_cookie) ||
+      (typeof GM !== "undefined" && GM.cookie) ||
+      null;
+    if (!api || typeof api.list !== "function") return null;
+    const details = { url: "https://x.com/", name };
+    try {
+      if (api.list.length >= 2) {
+        // 旧版：GM_cookie.list(details, callback)
+        return await new Promise((resolve) => {
+          try {
+            api.list(details, (items) => resolve(items || []));
+          } catch (e) {
+            resolve(null);
+          }
+        });
+      }
+      // 新版：GM.cookie.list(details) 返回 Promise
+      return await api.list(details);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  let loginPushed = false;
+
+  async function pushLogin(silent) {
+    const jar = {};
+    for (const name of ["auth_token", "ct0", "twid"]) {
+      const items = await gmCookieList(name);
+      if (items && items.length && items[0] && items[0].value) {
+        jar[name] = items[0].value;
+      }
+    }
+    if (!jar.auth_token || !jar.ct0) {
+      if (!silent) {
+        setNotice("读不到登录 cookie —— 油猴没给 GM_cookie 权限，只能手动填", 7000);
+      }
+      return false;
+    }
+    const text = Object.keys(jar)
+      .map((k) => `${k}=${jar[k]}`)
+      .join("; ");
+    try {
+      const res = await bridge("/api/setup", {
+        method: "POST",
+        data: JSON.stringify({ cookies: text, handle: myHandle() }),
+      });
+      if (res.status === 200 && res.data && res.data.ok) {
+        setNotice("已把登录状态同步给软件", 5000);
+        return true;
+      }
+      if (!silent) {
+        setNotice("同步失败：" + ((res.data && res.data.message) || res.status), 7000);
+      }
+    } catch (e) {
+      if (!silent) setNotice("同步失败：" + (e.message || e), 7000);
+    }
+    return false;
+  }
+
   // ———————— 上报 ————————
   async function flush() {
     if (busy) return 0;
@@ -401,6 +467,11 @@
       uploaded += Math.min(200, batch.length);
       lastOkAt = Date.now();
       lastError = '';
+      // 软件说还没登录 → 顺手把 cookie 推过去（只试一次，失败就退回手动）
+      if (res.data && res.data.needs_cookies && !loginPushed) {
+        loginPushed = true;
+        pushLogin(true);
+      }
       return Math.min(200, batch.length);
     } catch (err) {
       lastError = err.message || String(err);
@@ -802,6 +873,7 @@
         await sendNow();
       })
     );
+    body.append(button('同步登录状态到软件', () => pushLogin(false)));
     body.append(autoRow);
     body.append(button('设置端口 / 口令', askSettings));
     body.append(button('复制全部（备用）', copyAll));

@@ -234,8 +234,7 @@ class DesktopShell:
 
     # —— 托盘 ——
     def tray_items(self) -> list[MenuItem]:
-        with_tray = self.tray is not None
-        items = [
+        return [
             MenuItem("打开界面", self.open_window),
             MenuItem(
                 f"采集器 {self.cfg.bridge_port} · {self.cfg.bridge_token}（点击复制）",
@@ -253,9 +252,6 @@ class DesktopShell:
             MenuItem(separator=True),
             MenuItem("退出", self.quit),
         ]
-        if not with_tray:
-            items = items[1:]
-        return items
 
     def copy_bridge(self) -> None:
         text = f"端口 {self.cfg.bridge_port} / 口令 {self.cfg.bridge_token}"

@@ -717,6 +717,8 @@ class Handler(BaseHTTPRequestHandler):
             "block": counts.get("block", 0),
             "review": counts.get("review", 0),
             "me": me,
+            # 采集器看到这个就会用 GM_cookie 把登录状态推过来，省得手动填
+            "needs_cookies": self._needs_cookies(),
         }
 
     # —— 粘贴导入 ——

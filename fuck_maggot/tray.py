@@ -84,6 +84,65 @@ class WNDCLASSW(ctypes.Structure):
     ]
 
 
+# ——— 原型声明 ————————————————————————————————————————
+# 64 位下**必须**声明 restype：不声明的话 ctypes 按 c_int 处理，句柄会被截成 32 位。
+# 句柄一小（常见）还能凑巧工作，一大就是无效值 —— 菜单能弹出来但里面全空。
+_HMENU = wt.HANDLE
+_HWND = wt.HWND
+_HINSTANCE = wt.HINSTANCE
+
+user32.CreatePopupMenu.argtypes = []
+user32.CreatePopupMenu.restype = _HMENU
+user32.AppendMenuW.argtypes = [_HMENU, wt.UINT, ctypes.c_size_t, wt.LPCWSTR]
+user32.AppendMenuW.restype = wt.BOOL
+user32.GetMenuItemCount.argtypes = [_HMENU]
+user32.GetMenuItemCount.restype = ctypes.c_int
+user32.TrackPopupMenu.argtypes = [
+    _HMENU, wt.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, _HWND, ctypes.c_void_p
+]
+user32.TrackPopupMenu.restype = ctypes.c_int
+user32.DestroyMenu.argtypes = [_HMENU]
+user32.DestroyMenu.restype = wt.BOOL
+
+user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+user32.RegisterClassW.restype = wt.ATOM
+user32.CreateWindowExW.argtypes = [
+    wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    _HWND, _HMENU, _HINSTANCE, ctypes.c_void_p,
+]
+user32.CreateWindowExW.restype = _HWND
+user32.DefWindowProcW.argtypes = [_HWND, wt.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+user32.DefWindowProcW.restype = ctypes.c_ssize_t
+user32.DestroyWindow.argtypes = [_HWND]
+user32.DestroyWindow.restype = wt.BOOL
+user32.LoadImageW.argtypes = [_HINSTANCE, wt.LPCWSTR, wt.UINT, ctypes.c_int, ctypes.c_int, wt.UINT]
+user32.LoadImageW.restype = wt.HANDLE
+user32.LoadIconW.argtypes = [_HINSTANCE, wt.LPCWSTR]
+user32.LoadIconW.restype = wt.HICON
+user32.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
+user32.FindWindowW.restype = _HWND
+user32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
+user32.GetCursorPos.restype = wt.BOOL
+user32.SetForegroundWindow.argtypes = [_HWND]
+user32.SetForegroundWindow.restype = wt.BOOL
+user32.ShowWindow.argtypes = [_HWND, ctypes.c_int]
+user32.ShowWindow.restype = wt.BOOL
+user32.PostMessageW.argtypes = [_HWND, wt.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+user32.PostMessageW.restype = wt.BOOL
+user32.PostQuitMessage.argtypes = [ctypes.c_int]
+user32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), _HWND, wt.UINT, wt.UINT]
+user32.GetMessageW.restype = wt.BOOL
+user32.TranslateMessage.argtypes = [ctypes.POINTER(wt.MSG)]
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
+user32.DispatchMessageW.restype = ctypes.c_ssize_t
+
+kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+kernel32.GetModuleHandleW.restype = _HINSTANCE
+shell32.Shell_NotifyIconW.argtypes = [wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
+shell32.Shell_NotifyIconW.restype = wt.BOOL
+
+
 @dataclass
 class MenuItem:
     label: str = ""
@@ -142,8 +201,15 @@ class Tray:
                 else:
                     flags = MF_STRING | (0 if item.enabled else MF_GRAYED)
                     user32.AppendMenuW(menu, flags, MENU_BASE + index, item.label)
-            user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
-            user32.AppendMenuW(menu, MF_STRING, MENU_QUIT, "退出")
+            # 调用方自己给了「退出」就不再重复加一条
+            if not any((i.label or "").strip() == "退出" for i in entries):
+                user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+                user32.AppendMenuW(menu, MF_STRING, MENU_QUIT, "退出")
+
+            built = user32.GetMenuItemCount(menu)
+            if built != len(entries) + 2:
+                # 句柄被截断 / 菜单没建起来时会出现，日志里能直接看出来
+                self._log(f"菜单条目数不对：期望 {len(entries) + 2}，实际 {built}")
 
             pt = wt.POINT()
             user32.GetCursorPos(ctypes.byref(pt))
