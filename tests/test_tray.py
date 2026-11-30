@@ -10,12 +10,15 @@ from __future__ import annotations
 import ctypes
 import sys
 import unittest
+from pathlib import Path
 
 if sys.platform != "win32":  # 托盘是 Win32 专有的
     raise unittest.SkipTest("只在 Windows 上跑")
 
 from fuck_maggot import tray as tray_mod  # noqa: E402
 from fuck_maggot.tray import MenuItem, Tray  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def read_menu(menu: int, limit: int = 64) -> list[str]:
@@ -71,6 +74,20 @@ class TrayMenuTests(unittest.TestCase):
         tray = Tray(title="test", items=lambda: [MenuItem(long_label, lambda: None)])
         tray._show_menu(0)
         self.assertIn(long_label, self._labels())
+
+    def test_real_desktop_menu_labels(self):
+        """用 DesktopShell 真实的那份菜单，确保每条都塞得进去（含 · 和全角括号）。"""
+        from fuck_maggot.config import load_config
+        from fuck_maggot.desktop import DesktopShell
+
+        cfg = load_config(REPO_ROOT)
+        shell = DesktopShell(cfg)
+        tray = Tray(title="test", items=shell.tray_items)
+        tray._show_menu(0)
+        labels = self._labels()
+        expected = [i.label for i in shell.tray_items() if not i.separator]
+        for label in expected:
+            self.assertIn(label, labels, f"菜单里缺 {label!r}，实际 {labels}")
 
 
 if __name__ == "__main__":

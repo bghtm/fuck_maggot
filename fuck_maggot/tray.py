@@ -192,24 +192,35 @@ class Tray:
     def _show_menu(self, hwnd: int) -> None:
         menu = user32.CreatePopupMenu()
         if not menu:
+            self._log(f"CreatePopupMenu 失败了 err={ctypes.get_last_error()}")
             return
         try:
             entries = self._menu_items()
+            added = 0
+            failed: list[str] = []
             for index, item in enumerate(entries):
                 if item.separator:
-                    user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+                    ok = user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
                 else:
                     flags = MF_STRING | (0 if item.enabled else MF_GRAYED)
-                    user32.AppendMenuW(menu, flags, MENU_BASE + index, item.label)
+                    ok = user32.AppendMenuW(menu, flags, MENU_BASE + index, item.label)
+                if ok:
+                    added += 1
+                else:
+                    failed.append(f"{item.label!r}(err={ctypes.get_last_error()})")
+
             # 调用方自己给了「退出」就不再重复加一条
             if not any((i.label or "").strip() == "退出" for i in entries):
-                user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
-                user32.AppendMenuW(menu, MF_STRING, MENU_QUIT, "退出")
+                if user32.AppendMenuW(menu, MF_SEPARATOR, 0, None):
+                    added += 1
+                if user32.AppendMenuW(menu, MF_STRING, MENU_QUIT, "退出"):
+                    added += 1
 
             built = user32.GetMenuItemCount(menu)
-            if built != len(entries) + 2:
-                # 句柄被截断 / 菜单没建起来时会出现，日志里能直接看出来
-                self._log(f"菜单条目数不对：期望 {len(entries) + 2}，实际 {built}")
+            if built != added or failed:
+                self._log(
+                    f"菜单异常：应加 {added} 条，实际 {built} 条；失败 {len(failed)} 条 {failed[:4]}"
+                )
 
             pt = wt.POINT()
             user32.GetCursorPos(ctypes.byref(pt))
@@ -223,12 +234,14 @@ class Tray:
             if cmd == MENU_QUIT:
                 self.stop()
             elif MENU_BASE <= cmd < MENU_QUIT:
-                item = entries[cmd - MENU_BASE]
-                if item.action and item.enabled:
-                    try:
-                        item.action()
-                    except Exception:
-                        self._log("菜单动作失败:\n" + traceback.format_exc())
+                offset = cmd - MENU_BASE
+                if 0 <= offset < len(entries):
+                    item = entries[offset]
+                    if item.action and item.enabled:
+                        try:
+                            item.action()
+                        except Exception:
+                            self._log("菜单动作失败:\n" + traceback.format_exc())
         finally:
             user32.DestroyMenu(menu)
 

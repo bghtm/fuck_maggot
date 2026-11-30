@@ -36,6 +36,37 @@ EXTENSION_EXPORT = json.dumps(
 
 
 class ParseTests(unittest.TestCase):
+    def test_cookie_prefix_is_stripped(self):
+        jar = parse_cookie_text("Cookie: auth_token=abc; ct0=def")
+        self.assertEqual(jar.get("auth_token"), "abc")
+        self.assertEqual(jar.get("ct0"), "def")
+
+    def test_header_with_newlines(self):
+        jar = parse_cookie_text("auth_token=abc;\nct0=def;\ntwid=u%3D1")
+        self.assertEqual(jar.get("auth_token"), "abc")
+        self.assertEqual(jar.get("twid"), "u%3D1")
+
+    def test_json_object(self):
+        jar = parse_cookie_text('{"auth_token": "abc", "ct0": "def"}')
+        self.assertEqual(jar["auth_token"], "abc")
+
+    def test_json_array_from_cookie_editor(self):
+        jar = parse_cookie_text(
+            '[{"name": "auth_token", "value": "abc"}, {"name": "ct0", "value": "def"}]'
+        )
+        self.assertEqual(jar["auth_token"], "abc")
+        self.assertEqual(jar["ct0"], "def")
+
+    def test_netscape_cookies_txt(self):
+        text = (
+            "# Netscape HTTP Cookie File\n"
+            ".x.com\tTRUE\t/\tTRUE\t0\tauth_token\tabc\n"
+            ".x.com\tTRUE\t/\tTRUE\t0\tct0\tdef\n"
+        )
+        jar = parse_cookie_text(text)
+        self.assertEqual(jar["auth_token"], "abc")
+        self.assertEqual(jar["ct0"], "def")
+
     def test_extension_json_array(self):
         jar = parse_cookie_text(EXTENSION_EXPORT)
         self.assertEqual(jar["auth_token"], "aaa111")

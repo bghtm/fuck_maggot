@@ -84,6 +84,10 @@ def _from_netscape(text: str) -> dict[str, str]:
 
 
 def _from_header(text: str) -> dict[str, str]:
+    # 很多人会连 "Cookie:" 这个前缀一起复制过来，先去掉
+    stripped = text.lstrip()
+    if stripped[:7].lower() == "cookie:":
+        text = stripped[7:]
     jar: dict[str, str] = {}
     for chunk in text.replace("\n", ";").split(";"):
         if "=" not in chunk:
