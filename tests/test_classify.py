@@ -37,6 +37,42 @@ class ShippedLexiconTests(unittest.TestCase):
         for word in ("自恨跨", "truscum", "transmed"):
             self.assertNotIn(word, patterns, f"{word} 不应该还在词表里")
 
+    def test_new_words_are_hit(self):
+        """这一批是用户点名要加的词，别在后续整理里被删掉。"""
+        cfg = load_config(REPO_ROOT)
+        entries, _ = load_for(cfg)
+        clf = Classifier(
+            entries, weights=cfg.weights, min_score_review=2.0, min_score_block=6.0
+        )
+        cases = {
+            "你就是个烂屁股": "slur",
+            "张开你的屁眼": "slur",
+            "你还没我家狗活的长": "threat",
+            "你还没我家狗活得长": "threat",
+            "你们这种人活不过30岁": "threat",
+            "还能活几年啊": "threat",
+            "跨÷又在跳": "transphobia",
+            "跨➗ 滚": "transphobia",
+        }
+        for text, category in cases.items():
+            verdict = clf.classify(Item(id="x", text=text, author=Author(id="u", screen_name="a")))
+            got = {s.category for s in verdict.signals}
+            self.assertIn(category, got, f"{text} 应该命中 {category}，实际 {got}")
+            self.assertGreater(verdict.score, 0, text)
+
+    def test_gun_chuguo_stays_opinion_only(self):
+        """「滚出国」跟「滚出中国」同级：打标签，但不单独触发拉黑。"""
+        cfg = load_config(REPO_ROOT)
+        entries, _ = load_for(cfg)
+        clf = Classifier(
+            entries, weights=cfg.weights, min_score_review=2.0, min_score_block=6.0
+        )
+        verdict = clf.classify(
+            Item(id="x", text="不爱就滚出国", author=Author(id="u", screen_name="a"))
+        )
+        self.assertIn("粉蛆", verdict.labels)
+        self.assertEqual(verdict.suggested, "review")
+
     def test_shipped_lexicon_matches_builtin_count(self):
         cfg = load_config(REPO_ROOT)
         entries, _ = load_for(cfg)

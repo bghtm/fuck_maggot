@@ -24,6 +24,15 @@ weight = 5.0
 note = "明确的去人化辱骂"
 
 [[entry]]
+id = "zh.kuachu.div"
+category = "transphobia"
+tier = "harassment"
+kind = "regex"
+pattern = "跨\\s*[÷➗／/]"
+weight = 4.0
+note = "跨÷ / 跨➗ 这类用除号代替畜字的写法"
+
+[[entry]]
 id = "zh.yanhuo"
 category = "transphobia"
 tier = "harassment"
@@ -320,6 +329,52 @@ pattern = "rope"
 weight = 1.0
 note = "极弱：绳子也是绳子，别单独当证据"
 
+[[entry]]
+id = "zh.huobuguo30"
+category = "threat"
+tier = "harassment"
+kind = "regex"
+pattern = "活不过\\s*(?:30|三十五|35|四十|40)"
+weight = 4.5
+note = "「跨活不过30」这套死亡诅咒"
+
+[[entry]]
+id = "zh.hainengji"
+category = "threat"
+tier = "harassment"
+kind = "regex"
+pattern = "还能活几年"
+weight = 3.0
+note = "追问寿命的诅咒；也可能出现在无关语境，权重留了余量"
+
+[[entry]]
+id = "zh.bigou"
+category = "threat"
+tier = "harassment"
+kind = "regex"
+pattern = "没.{0,6}狗.{0,4}活[得的]?长"
+weight = 4.0
+note = "「没我家狗活的长」——把人跟狗的寿命比"
+
+# —— 侮辱词（slur）——
+[[entry]]
+id = "zh.lanpigu"
+category = "slur"
+tier = "harassment"
+kind = "substring"
+pattern = "烂屁股"
+weight = 3.0
+note = "身体羞辱式辱骂"
+
+[[entry]]
+id = "zh.piyan"
+category = "slur"
+tier = "harassment"
+kind = "substring"
+pattern = "屁眼"
+weight = 2.0
+note = "粗俗；本身也是解剖词，权重压低"
+
 # —— 引流/垃圾（spam）——
 [[entry]]
 id = "spam.tme"
@@ -379,6 +434,15 @@ kind = "substring"
 pattern = "滚出中国"
 weight = 3.0
 note = "排外式驱逐"
+
+[[entry]]
+id = "nat.gunchuguo"
+category = "nationalism"
+tier = "opinion"
+kind = "substring"
+pattern = "滚出国"
+weight = 3.0
+note = "同「滚出中国」，省略写法的变体"
 
 [[entry]]
 id = "nat.henguodang"

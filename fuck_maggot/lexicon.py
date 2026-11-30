@@ -68,6 +68,9 @@ DEFAULT_ENTRIES: list[dict] = [
     # —— 反跨侮辱（中文）——
     {"id": "zh.kuachu", "category": "transphobia", "tier": "harassment", "kind": "substring",
      "pattern": "跨畜", "weight": 5.0, "note": "明确的去人化辱骂"},
+    {"id": "zh.kuachu.div", "category": "transphobia", "tier": "harassment", "kind": "regex",
+     "pattern": "跨\\s*[÷➗／/]", "weight": 4.0,
+     "note": "跨÷ / 跨➗ 这类用除号代替畜字的写法"},
     {"id": "zh.yanhuo", "category": "transphobia", "tier": "harassment", "kind": "substring",
      "pattern": "阉货", "weight": 4.5, "note": "阉割羞辱"},
     {"id": "zh.renyao", "category": "transphobia", "tier": "harassment", "kind": "substring",
@@ -144,6 +147,21 @@ DEFAULT_ENTRIES: list[dict] = [
      "pattern": "你妈死了", "weight": 3.5, "note": ""},
     {"id": "en.rope", "category": "threat", "tier": "harassment", "kind": "word",
      "pattern": "rope", "weight": 1.0, "note": "极弱：绳子也是绳子，别单独当证据"},
+    # 「跨性别者活不长」这套诅咒——针对跨性别群体的死亡嘲讽，不是普通口头禅
+    {"id": "zh.huobuguo30", "category": "threat", "tier": "harassment", "kind": "regex",
+     "pattern": "活不过\\s*(?:30|三十五|35|四十|40)", "weight": 4.5,
+     "note": "「跨活不过30」这套死亡诅咒"},
+    {"id": "zh.hainengji", "category": "threat", "tier": "harassment", "kind": "regex",
+     "pattern": "还能活几年", "weight": 3.0,
+     "note": "追问寿命的诅咒；也可能出现在无关语境，权重留了余量"},
+    {"id": "zh.bigou", "category": "threat", "tier": "harassment", "kind": "regex",
+     "pattern": "没.{0,6}狗.{0,4}活[得的]?长", "weight": 4.0,
+     "note": "「没我家狗活的长」——把人跟狗的寿命比"},
+    # 身体羞辱
+    {"id": "zh.lanpigu", "category": "slur", "tier": "harassment", "kind": "substring",
+     "pattern": "烂屁股", "weight": 3.0, "note": "身体羞辱式辱骂"},
+    {"id": "zh.piyan", "category": "slur", "tier": "harassment", "kind": "substring",
+     "pattern": "屁眼", "weight": 2.0, "note": "粗俗；本身也是解剖词，权重压低"},
 
     # —— 引流 / 垃圾 ——
     {"id": "spam.tme", "category": "spam", "tier": "harassment", "kind": "regex",
@@ -164,6 +182,8 @@ DEFAULT_ENTRIES: list[dict] = [
      "pattern": "爱国无脑", "weight": 3.0, "note": ""},
     {"id": "nat.gunchu", "category": "nationalism", "tier": "opinion", "kind": "substring",
      "pattern": "滚出中国", "weight": 3.0, "note": "排外式驱逐"},
+    {"id": "nat.gunchuguo", "category": "nationalism", "tier": "opinion", "kind": "substring",
+     "pattern": "滚出国", "weight": 3.0, "note": "同「滚出中国」，省略写法的变体"},
     {"id": "nat.henguodang", "category": "nationalism", "tier": "opinion", "kind": "substring",
      "pattern": "恨国党", "weight": 2.5, "note": "把批评者打成敌对阵营"},
     {"id": "nat.duanqiwan", "category": "nationalism", "tier": "opinion", "kind": "substring",
