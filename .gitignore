@@ -15,6 +15,18 @@ data/
 out/
 .out/
 *.local.toml
+dist/
+build/
+*.spec
+assets/icon-preview.png
+
+# —— 打包出来的 exe（自己 build_exe.bat 生成，不进仓库）——
+*.exe
+
+# —— IDE / 工具 ——
+.idea/
+.vscode/
+uv.lock
 
 # —— Python ——
 __pycache__/

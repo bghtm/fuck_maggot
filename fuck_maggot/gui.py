@@ -999,6 +999,12 @@ def serve(cfg: Config, *, host: str = "127.0.0.1", port: int | None = None,
     app: App = httpd.app  # type: ignore[attr-defined]
     actual_port = httpd.server_address[1]
     url = f"http://127.0.0.1:{actual_port}/?t={app.token}"
+    try:  # 让桌面版能认出来「已经有实例在跑」，别起两份服务抢同一个库
+        from .desktop import write_lock
+
+        write_lock(cfg, actual_port, app.token)
+    except Exception:
+        pass
     print(f"界面：{url}")
     print("     只绑本机；关掉这个窗口即停止。Ctrl+C 退出。")
     print(f"采集器：端口 {actual_port}，口令 {cfg.bridge_token}")
@@ -1016,6 +1022,12 @@ def serve(cfg: Config, *, host: str = "127.0.0.1", port: int | None = None,
         print("\n已停止")
     finally:
         httpd.server_close()
+        try:
+            from .desktop import clear_lock
+
+            clear_lock(cfg)
+        except Exception:
+            pass
 
 
 # ———————————————————————— 页面 ————————————————————————

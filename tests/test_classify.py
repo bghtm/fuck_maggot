@@ -1,9 +1,13 @@
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from fuck_maggot.classify import Classifier, bot_heuristics, normalize, squeeze
-from fuck_maggot.lexicon import parse_entries
+from fuck_maggot.config import load_config
+from fuck_maggot.lexicon import load_for, parse_entries
 from fuck_maggot.models import Author, Item
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
 
@@ -21,6 +25,28 @@ def make_item(text, author=None, item_id="t1"):
         author=author or Author(id="u1", screen_name="u1"),
         created_at=NOW,
     )
+
+
+class ShippedLexiconTests(unittest.TestCase):
+    """磁盘上的 lexicon.toml 才是真正生效的那份，不能跟内置词表脱节。"""
+
+    def test_descriptive_nouns_are_not_in_shipped_lexicon(self):
+        cfg = load_config(REPO_ROOT)
+        entries, _ = load_for(cfg)
+        patterns = {e.pattern for e in entries}
+        for word in ("自恨跨", "truscum", "transmed"):
+            self.assertNotIn(word, patterns, f"{word} 不应该还在词表里")
+
+    def test_shipped_lexicon_matches_builtin_count(self):
+        cfg = load_config(REPO_ROOT)
+        entries, _ = load_for(cfg)
+        from fuck_maggot.lexicon import DEFAULT_ENTRIES
+
+        self.assertEqual(
+            len(entries),
+            len(DEFAULT_ENTRIES),
+            "lexicon.toml 跟内置词表不同步，跑一下 lexicon reset",
+        )
 
 
 class NormalizeTests(unittest.TestCase):

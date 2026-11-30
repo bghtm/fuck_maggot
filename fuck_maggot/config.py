@@ -113,10 +113,16 @@ def _deep_merge(base: dict, over: dict) -> dict:
 
 def _read_toml(path: Path) -> dict:
     try:
-        with path.open("rb") as fh:
-            return tomllib.load(fh)
+        raw = path.read_bytes()
     except FileNotFoundError:
         return {}
+    # 记事本 / PowerShell 存的 UTF-8 可能带 BOM，tomllib 不认，先剥掉
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    try:
+        return tomllib.loads(raw.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        raise SystemExit(f"[!] 配置文件不是 UTF-8：{path}\n    {exc}") from exc
     except tomllib.TOMLDecodeError as exc:
         raise SystemExit(f"[!] 配置文件不是合法 TOML：{path}\n    {exc}") from exc
 

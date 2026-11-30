@@ -630,31 +630,6 @@ weight = 3.0
 note = "社群内的描述性标签，不是辱骂"
 
 [[entry]]
-id = "op.zihenkua"
-category = "opinion"
-tier = "opinion"
-kind = "substring"
-pattern = "自恨跨"
-weight = 3.0
-note = "同上；别拿它当封人依据"
-
-[[entry]]
-id = "op.truscum"
-category = "opinion"
-tier = "opinion"
-kind = "word"
-pattern = "truscum"
-weight = 3.0
-
-[[entry]]
-id = "op.transmed"
-category = "opinion"
-tier = "opinion"
-kind = "word"
-pattern = "transmed"
-weight = 2.5
-
-[[entry]]
 id = "op.fankua"
 category = "opinion"
 tier = "opinion"

@@ -93,26 +93,43 @@ python --version
 
 点油猴图标 → 「管理面板」，列表里应该有一条名字以 **蛆除打辱** 开头、启用开关是蓝色的脚本。
 
-## 第 3 步：启动程序
+## 第 3 步：双击 `fuck_maggot.exe`
 
-双击项目根目录下的 **`启动界面.bat`**。
+没有命令行窗口，没有浏览器标签页。双击之后：
 
-会弹一个黑色窗口，打印类似：
+1. **任务栏右下角出现托盘图标**（红色禁止符号）
+2. 自动弹出一个**独立的应用窗口**（没有地址栏、没有标签页，就像个正常桌面软件）
+3. 关掉这个窗口**不等于退出**——进程还在托盘里，继续收采集器的数据
+4. 想再打开：双击托盘图标，或者再双击一次 `fuck_maggot.exe`（不会起第二份服务，只会把窗口调到前面）
 
+托盘图标右键菜单：
+
+| 菜单项 | 作用 |
+|---|---|
+| 打开界面 | 重开应用窗口（关掉了也能叫回来） |
+| 采集器 8766 · maggot-local（点击复制） | 油猴面板要填的端口和口令，一点就复制 |
+| 打开数据文件夹 | `data/`（SQLite、日志、报告） |
+| 打开采集脚本文件夹 | 就是那个 `.user.js` |
+| 关闭界面窗口（后台继续记录） | 只关窗口，服务不停 |
+| 退出 | 真的退出 |
+
+没有控制台，出问题看 **`data\desktop.log`**。
+
+> 第一次用仓库里那份 `fuck_maggot.exe` 就行；改过代码想重新打包，双击 `build_exe.bat`。
+
+### 不想用 exe？源码跑也一样
+
+```powershell
+启动界面.bat
 ```
-界面：http://127.0.0.1:8765/?t=9f3c1a...
-     只绑本机；关掉这个窗口即停止。Ctrl+C 退出。
-采集器：端口 8765，口令 maggot-local
-```
 
-然后**浏览器会自动打开界面**。
+会开个黑窗口 + 浏览器标签页，功能一样，只是关掉窗口就停了。
 
-要点：
+要点（两种方式都适用）：
 
-- **这个黑窗口别关**。关了界面就停了。
 - 界面地址里那个 `?t=` 是本次启动的一次性口令，自动带在地址上，**不要复制给别人**。
-- 如果打印了 `[i] 8765 在本机绑不上…已改用 8766`，说明 8765 被系统预留了，
-  程序自己换了端口，油猴也会自己探到——不用你管。
+- 如果日志/终端写「8765 在本机绑不上…已改用 8766」，说明 8765 被别的软件占了
+  （这台机器上是百度输入法），程序自己换了端口，油猴也会自己探到——不用你管。
 - 第一次打开如果弹出「设置 cookie」，可以直接关掉：**没有 ck 也能用**，只有「拉黑」需要。
 
 ## 第 4 步：回到 X，看右下角
@@ -209,7 +226,9 @@ python -m fuck_maggot doctor              # 体检
 python -m fuck_maggot me 你的handle        # 判断"回复我的帖子"要用
 python -m fuck_maggot doctor --online     # 确认 ck 活着（blocks/list OK 就行）
 
-启动界面.bat                               # 打开界面，这个窗口别关
+fuck_maggot.exe                            # 桌面版：托盘常驻，无控制台
+python -m fuck_maggot desktop              # 同上，用源码跑
+启动界面.bat                               # 源码版：黑窗口 + 浏览器标签页
 ```
 
 命令行也能走完全程：
@@ -355,14 +374,21 @@ python -m fuck_maggot apply --action block --min-score 6 --yes      # 真跑
 
 ```
 fuck_maggot/
-├─ 启动界面.bat              # 双击开界面
+├─ fuck_maggot.exe           # 桌面版入口（双击进托盘，无控制台）
+├─ build_exe.bat             # 改完代码重新打包 exe
+├─ launcher.py               # PyInstaller 的入口脚本
+├─ 启动界面.bat              # 源码版：黑窗口 + 浏览器
+├─ assets/maggot.ico         # 托盘/窗口图标
+├─ tools/make_icon.py        # 纯标准库画图标
 ├─ config.toml              # 阈值、闸门、权重
 ├─ lexicon.toml             # 词表（唯一生效来源，改完即用）
 ├─ secrets/cookies.json     # ck（已 gitignore）
-├─ data/                    # SQLite + 报告（已 gitignore）
+├─ data/                    # SQLite + 报告 + desktop.log（已 gitignore）
 ├─ userscript/              # 只读采集脚本
 ├─ fuck_maggot/
 │  ├─ cli.py                # 12 个子命令
+│  ├─ desktop.py            # 桌面外壳：托盘 + 应用窗口 + 单实例
+│  ├─ tray.py               # Win32 托盘（纯 ctypes）
 │  ├─ gui.py                # 本地界面 + HTTP API + 采集上报
 │  ├─ mask.py               # 展示层打码
 │  ├─ classify.py           # 打分引擎
@@ -374,7 +400,7 @@ fuck_maggot/
 │  ├─ report.py             # 报告
 │  ├─ http.py / xapi.py     # 裸请求 + X 端点（x.com/i/api）
 │  ├─ cookies.py / config.py / models.py / util.py
-├─ tests/                   # 171 个用例，纯标准库
+├─ tests/                   # 173 个用例，纯标准库
 └─ docs/
 ```
 
@@ -389,6 +415,7 @@ python -m unittest discover -s tests -t .
 | 文件 | 内容 |
 |---|---|
 | [`docs/INSTALL.md`](docs/INSTALL.md) | 从零安装到最后一步的完整教程（比这里更细） |
+| [`docs/DESKTOP.md`](docs/DESKTOP.md) | **桌面版**：exe / 托盘 / 单实例 / 打包 / 排错 |
 | [`docs/USERSCRIPT.md`](docs/USERSCRIPT.md) | 采集脚本：装、面板、排错、采什么字段 |
 | [`docs/X_API_NOTES.md`](docs/X_API_NOTES.md) | 抓包难在哪、三条路线、端点现状 |
 | [`docs/SAFETY.md`](docs/SAFETY.md) | 边界、封号风险分级、数据卫生 |
@@ -398,7 +425,7 @@ python -m unittest discover -s tests -t .
 ## 状态
 
 全流程跑通：油猴自动上报 → 入库 → 打分 → 打码 → 界面勾选 → 批量拉黑 → 逐条隐藏/举报 → 报告。
-171 个测试通过，界面用 headless 浏览器截图验证过渲染。
+173 个测试通过，界面用 headless 浏览器截图验证过渲染。
 
 **已实测**：`blocks/list` 带网页 ck 可用（`doctor --online` 显示 OK）；
 block 写端点活着（拿自己的 id 试会回 `can't block yourself`）。

@@ -472,6 +472,12 @@ def cmd_gui(args, cfg) -> int:
     return 0
 
 
+def cmd_desktop(args, cfg) -> int:
+    from .desktop import main as desktop_main
+
+    return desktop_main(["--no-window"] if args.no_window else [], root=cfg.root)
+
+
 # ———————————————————————— lexicon ————————————————————————
 def cmd_lexicon(args, cfg) -> int:
     if args.action == "reset":
@@ -597,11 +603,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--stdout", action="store_true", help="顺便打到终端")
     p.set_defaults(func=cmd_report)
 
-    p = sub.add_parser("gui", help="打开可视化界面（本地 127.0.0.1）")
+    p = sub.add_parser("gui", help="打开可视化界面（本地 127.0.0.1，会开浏览器）")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=None, help="默认读 config.toml 的 [bridge] port")
     p.add_argument("--no-browser", action="store_true", help="只起服务，不自动开浏览器")
     p.set_defaults(func=cmd_gui)
+
+    p = sub.add_parser("desktop", help="桌面模式：托盘常驻 + 独立应用窗口（不给控制台）")
+    p.add_argument("--no-window", action="store_true", help="只起服务和托盘，不自动开窗口")
+    p.set_defaults(func=cmd_desktop)
 
     p = sub.add_parser("lexicon", help="词表 list / check / custom / reset")
     p.add_argument(
