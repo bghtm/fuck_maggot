@@ -33,6 +33,10 @@ DEFAULT_WEIGHTS = {
     "bot": 0.9,
     "multi_category": 1.2,
     "dogwhistle": 2.0,
+    # 弱黑话 + 明显冲人的语气：没有具体辱骂词也要拉高分。
+    # 5.5 是**故意调高**的：加上弱黑话本身的分就直接越过 6 分门槛，进「建议拉黑」。
+    "dogwhistle_aggressive": 5.5,
+    "aggression_gate": 1.5,
     "opinion": 0.7,
 }
 
@@ -139,6 +143,60 @@ def bot_heuristics(author: Author, now: datetime | None = None) -> tuple[float, 
     return min(1.0, score), reasons
 
 
+# —— 攻击性语气 ——
+# 「跨区 / 跨出」这种弱黑话本身歧义大（跨区通勤、跨出一步），
+# 但只要句子明显是**冲着某个人说的**，它就不是在聊现象，是在骂人。
+# 这里只做「有没有冲人」的判断，具体多脏由词表负责。
+_ADDRESS = ("你", "妳", "你们", "恁")          # 直接指着人
+_STRONG_ATTACK = (
+    "滚", "闭嘴", "爬开", "爬", "别叫", "少叫", "收声", "去死",
+    "恶心", "恶臭", "晦气", "下贱", "变态", "什么东西", "什么货色",
+    "也配", "装什么", "贱", "低能", "臭",
+)
+_CONTEMPT = ("就这", "笑死", "急了", "破防", "装", "收收味", "什么玩意")
+# 把黑话直接当名词骂：跨出狗 / 跨出蛆 / 跨出÷
+_WHISTLE_NOUN = (
+    ("跨出", ("狗", "蛆", "畜", "÷", "➗")),
+    ("跨区", ("狗", "蛆", "畜", "÷", "➗")),
+)
+
+
+def aggression(text: str) -> tuple[float, list[str]]:
+    """估计「这句话是不是在冲人」。返回 (分数, 理由列表)。
+
+    只给弱黑话做加成用；单独出现不参与打分，免得把正常争论也算进去。
+    """
+    score = 0.0
+    reasons: list[str] = []
+
+    addressed = any(word in text for word in _ADDRESS)
+    if addressed:
+        score += 0.8
+        reasons.append("指着人说")
+
+    strong = [word for word in _STRONG_ATTACK if word in text]
+    if strong:
+        score += min(2.5, 1.6 + 0.3 * (len(strong) - 1))
+        reasons.append(f"攻击词「{strong[0]}」")
+
+    contempt = [word for word in _CONTEMPT if word in text]
+    if contempt:
+        score += 1.0
+        reasons.append(f"轻蔑「{contempt[0]}」")
+
+    for whistle, nouns in _WHISTLE_NOUN:
+        if any(whistle + noun in text for noun in nouns):
+            score += 1.5
+            reasons.append(f"「{whistle}」当名词骂")
+            break
+
+    if text.count("？") >= 2 or text.count("?") >= 2 or "！！" in text:
+        score += 0.5
+        reasons.append("反问/感叹")
+
+    return score, reasons
+
+
 class Classifier:
     def __init__(
         self,
@@ -233,6 +291,23 @@ class Classifier:
                     "dogwhistle",
                     bonus,
                     f"黑话+辱骂同现（{weak_dogwhistles[0][1]} + {strong_abuse[0][1]}）",
+                    "",
+                )
+            )
+
+        # —— 2b. 弱黑话 + 攻击性语气：没有具体辱骂词，但明显是在冲人 ——
+        # 「跨区 / 跨出」这类词本身歧义大，可一旦带上"你/你们 + 恶心/滚/别叫/什么货色"
+        # 这种直接指向人的语气，就不是在聊现象，是在骂人。这时候拉高分并锁定。
+        attack_score, attack_why = aggression(norm)
+        if weak_dogwhistles and attack_score >= self.weights.get("aggression_gate", 1.5):
+            bonus = self.weights.get("dogwhistle_aggressive", 3.5)
+            verdict.harassment += bonus
+            verdict.locked = True
+            verdict.signals.append(
+                Signal(
+                    "dogwhistle_aggressive",
+                    bonus,
+                    f"黑话+攻击语气（{weak_dogwhistles[0][1]} + {'、'.join(attack_why[:3])}）",
                     "",
                 )
             )

@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fuck_maggot.classify import Classifier, bot_heuristics, normalize, squeeze
+from fuck_maggot.classify import Classifier, aggression, bot_heuristics, normalize, squeeze
 from fuck_maggot.config import load_config
 from fuck_maggot.lexicon import load_for, parse_entries
 from fuck_maggot.models import Author, Item
@@ -83,6 +83,44 @@ class ShippedLexiconTests(unittest.TestCase):
             len(DEFAULT_ENTRIES),
             "lexicon.toml 跟内置词表不同步，跑一下 lexicon reset",
         )
+
+
+class AggressionTests(unittest.TestCase):
+    """弱黑话（跨出/跨区）+ 攻击语气 → 直接进建议拉黑；正常讨论不受影响。"""
+
+    def setUp(self):
+        cfg = load_config(REPO_ROOT)
+        ents, _ = load_for(cfg)
+        self.clf = Classifier(
+            ents, weights=cfg.weights, min_score_review=2.0, min_score_block=6.0
+        )
+
+    def test_attacking_dogwhistle_reaches_block(self):
+        for text in (
+            "跨出你这种恶心东西",
+            "跨出狗别叫了",
+            "跨区都给我滚",
+            "跨出蛆就是欠骂",
+        ):
+            verdict = self.clf.classify(make_item(text))
+            self.assertEqual(verdict.suggested, "block", f"{text} → {verdict.score}")
+            self.assertTrue(verdict.locked, text)
+
+    def test_neutral_dogwhistle_stays_low(self):
+        for text in (
+            "跨出舒适区你才能成长",
+            "跨区通勤很累",
+            "跨区作业要注意安全",
+            "这个跨出政策我不认同",
+        ):
+            verdict = self.clf.classify(make_item(text))
+            self.assertNotEqual(verdict.suggested, "block", f"{text} → {verdict.score}")
+            self.assertFalse(verdict.locked, text)
+
+    def test_aggression_helper(self):
+        self.assertGreaterEqual(aggression("跨出你这种恶心东西")[0], 1.5)
+        self.assertLess(aggression("跨出舒适区你才能成长")[0], 1.5)
+        self.assertEqual(aggression("跨区通勤很累")[0], 0)
 
 
 class NormalizeTests(unittest.TestCase):

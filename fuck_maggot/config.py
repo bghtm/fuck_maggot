@@ -34,6 +34,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "bot": 0.9,
         "multi_category": 1.2,
         "dogwhistle": 2.0,
+        "dogwhistle_aggressive": 5.5,
+        "aggression_gate": 1.5,
         "opinion": 0.7,
     },
 }
