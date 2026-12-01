@@ -1,8 +1,0 @@
-﻿[general]
-data_dir = "data"
-lexicon = "lexicon.toml"
-cookies = "secrets/cookies.json"
-
-[bridge]
-token = "maggot-local"
-port = 18080

@@ -39,3 +39,8 @@ dist/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# 临时目录
+.tmp*/
+_*.py
+
