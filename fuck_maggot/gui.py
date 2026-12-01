@@ -1151,8 +1151,8 @@ MOCK_PAGE = r"""<!doctype html>
 </style></head>
 <body>
 <div class="wrap">
-  <div class="note">自测页：下面三条是假推文（结构同 x.com）。
-    采集器连上本机软件后，应该给下面三条分别打上 分数+标签，并给命中项做脱敏。</div>
+  <div class="note">自测页：下面是假推文（结构同 x.com），包含引用推文、回复、误称和正常推文。
+    装了扩展后，每条**自己的**头部那一行应该有胶囊：红=建议拉黑、琥珀=待复核、绿=安全。</div>
 
   <article data-testid="tweet">
     <div class="av"></div>
@@ -1183,21 +1183,17 @@ MOCK_PAGE = r"""<!doctype html>
     <div class="main">
       <div class="head">
         <a href="/quoter" data-testid="User-Name"><span class="name">转推的人</span><span class="handle">@quoter</span></a>
-        <span class="dot">·</span>
-        <a href="/quoter/status/1900000000000000004"><time datetime="2026-12-01T00:30:00Z">5小时</time></a>
+        <span class="dot">· 2026年12月1日</span>
       </div>
-      <div data-testid="tweetText">这种人就是要骂</div>
-      <article data-testid="tweet" class="quoted">
-        <div class="av"></div>
-        <div class="main">
-          <div class="head">
-            <a href="/quoted" data-testid="User-Name"><span class="name">被引用的</span><span class="handle">@quoted</span></a>
-            <span class="dot">·</span>
-            <a href="/quoted/status/1900000000000000005"><time datetime="2026-11-30T23:00:00Z">6小时</time></a>
-          </div>
-          <div data-testid="tweetText">跨出你这种恶心东西，滚</div>
+      <div data-testid="tweetText">跨出你这种恶心东西，滚</div>
+      <div class="quoted" role="link">
+        <div class="head">
+          <a href="/quoted" data-testid="User-Name"><span class="name">被引用的</span><span class="handle">@quoted</span></a>
+          <span class="dot">·</span>
+          <a href="/quoted/status/1900000000000000005"><time datetime="2026-11-30T23:00:00Z">11月30日</time></a>
         </div>
-      </article>
+        <div data-testid="tweetText">今天是跨性别纪念日 所有人默哀30秒 降半屏</div>
+      </div>
     </div>
   </article>
 
@@ -1210,6 +1206,18 @@ MOCK_PAGE = r"""<!doctype html>
         <a href="/replier/status/1900000000000000006"><time datetime="2026-12-01T00:10:00Z">7小时</time></a>
       </div>
       <div data-testid="tweetText">黑客跨畜我怕了</div>
+    </div>
+  </article>
+
+  <article data-testid="tweet">
+    <div class="av"></div>
+    <div class="main">
+      <div class="head">
+        <a href="/misgender" data-testid="User-Name"><span class="name">误称的人</span><span class="handle">@misgender</span></a>
+        <span class="dot">·</span>
+        <a href="/misgender/status/1900000000000000007"><time datetime="2026-12-01T00:40:00Z">5小时</time></a>
+      </div>
+      <div data-testid="tweetText">你就是个男的，别装了</div>
     </div>
   </article>
 

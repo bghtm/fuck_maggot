@@ -37,6 +37,25 @@ class ShippedLexiconTests(unittest.TestCase):
         for word in ("自恨跨", "truscum", "transmed"):
             self.assertNotIn(word, patterns, f"{word} 不应该还在词表里")
 
+    def test_misgendering_directed_at_someone(self):
+        """「你是男的」这类误称要判，但自述「我是男的」不能被误杀。"""
+        cfg = load_config(REPO_ROOT)
+        entries, _ = load_for(cfg)
+        clf = Classifier(
+            entries, weights=cfg.weights, min_score_review=2.0, min_score_block=6.0
+        )
+        for text in ("你是男的", "你就是个男的", "他其实是男的", "你装女的吧"):
+            verdict = clf.classify(Item(id="x", text=text, author=Author(id="u", screen_name="a")))
+            self.assertIn("顺蛆", verdict.labels, text)
+            self.assertGreaterEqual(verdict.score, 3.0, text)
+            self.assertNotEqual(verdict.suggested, "ignore", text)
+
+        # 自述/泛泛而谈：打标签但不要求处理
+        for text in ("我是男的，所以懂", "男的都这样"):
+            verdict = clf.classify(Item(id="x", text=text, author=Author(id="u", screen_name="a")))
+            self.assertLess(verdict.score, 2.0, text)
+            self.assertEqual(verdict.suggested, "ignore", text)
+
     def test_new_words_are_hit(self):
         """这一批是用户点名要加的词，别在后续整理里被删掉。"""
         cfg = load_config(REPO_ROOT)

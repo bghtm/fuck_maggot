@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         蛆除打辱 · 采集器（自动上报）
 // @namespace    fuck_maggot
-// @version      1.2.0
+// @version      1.3.0
 // @description  只读页面，把通知/回复自动送到本地软件。不发任何写请求，不碰 cookie。
 // @author       you
 // @match        https://x.com/*
@@ -37,10 +37,14 @@
   const PANEL_ID = 'fuck-maggot-panel';
 // ==MAGGOT-LEXICON-START==
 // 这段由 tools/gen_js_lexicon.py 自动生成，别手改；改词表后重跑它。
-// 共 81 条
+// 共 85 条
 const LEXICON = [
   {"i":"zh.kuachu","c":"transphobia","t":"harassment","k":"substring","p":"跨畜","w":5.0,"l":"顺蛆"},
   {"i":"zh.kuachu.div","c":"transphobia","t":"harassment","k":"regex","p":"跨\\s*[÷➗／/]","w":4.0,"l":"顺蛆"},
+  {"i":"zh.nande","c":"transphobia","t":"harassment","k":"substring","p":"男的","w":1.5,"l":"顺蛆"},
+  {"i":"zh.nishinande","c":"transphobia","t":"harassment","k":"regex","p":"(?:你|妳|您)(?:就|本来|其实|明明|才|根本|说到底)?(?:是|就是|还是)(?:个|一个)?(?:男的|男人|公的|爷们)","w":4.5,"l":"顺蛆"},
+  {"i":"zh.tashinande","c":"transphobia","t":"harassment","k":"regex","p":"(?:他|她)(?:就|本来|其实|明明|才|根本|说到底)?(?:是|就是|还是)(?:个|一个)?(?:男的|男人)","w":3.0,"l":"顺蛆"},
+  {"i":"zh.zhuangnv","c":"transphobia","t":"harassment","k":"regex","p":"(?:装|扮|假扮)(?:女的|女人|女装)","w":3.0,"l":"顺蛆"},
   {"i":"zh.yanhuo","c":"transphobia","t":"harassment","k":"substring","p":"阉货","w":4.5,"l":"顺蛆"},
   {"i":"zh.renyao","c":"transphobia","t":"harassment","k":"substring","p":"人妖","w":4.0,"l":"顺蛆"},
   {"i":"zh.sibiantai","c":"transphobia","t":"harassment","k":"substring","p":"死变态","w":3.0,"l":"顺蛆"},
@@ -128,7 +132,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   // 版本号直接读油猴的 @version，免得面板上写的和实际装的对不上
   const SCRIPT_VERSION =
-    (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '1.2.0';
+    (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '1.3.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -480,8 +484,22 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         continue;
       }
       const item = extract(node, me, status);
-      if (!item) continue;
-      if (seen.has(item.id)) continue;
+      if (!item) {
+        // 收不进来（比如帖子详情页的主楼没有自己的 status 链接，
+        // 只有引用块里那个）也要能上标签 —— 用正文哈希当 key。
+        const ownText = textOf(node).trim();
+        if (ownText) {
+          const key = 'h' + hash(ownText.slice(0, 160));
+          if (scoreCache.has(key)) decorate(node, scoreCache.get(key));
+          else queueScore(node, key, ownText);
+        }
+        continue;
+      }
+      if (seen.has(item.id)) {
+        decorate(node, scoreCache.get(item.id) || scoreText(item.text));
+        if (!scoreCache.has(item.id)) scoreCache.set(item.id, scoreText(item.text));
+        continue;
+      }
       seen.set(item.id, item);
       queueScore(node, item.id, item.text);
       added += 1;
@@ -676,15 +694,22 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     (textEl.parentElement || textEl).appendChild(row);
   }
 
+  // 胶囊挂在哪一行：用这条卡片**自己的** User-Name 所在行。
+  // 不能用 time —— 帖子详情页里外层推文的头部没有 <time>（时间是纯文本），
+  // 拿 time 会抓到引用块里的那个，胶囊就贴到引用上了。
+  function holderFor(article) {
+    const name = ownQuery(article, '[data-testid="User-Name"]');
+    if (!name) return null;
+    const row = name.parentElement;
+    if (!row || row.closest("article") !== article) return null;
+    return row;
+  }
+
   function decorate(article, r) {
     if (!article || !r) return;
     ensureStyle();
-    // 只认这张卡片自己的时间戳：引用推文里的 <time> 属于里面那个 <article>
-    const time = ownTime(article);
-    if (!time) return;
     if (ownQuery(article, ".maggot-badge")) return;
-    const anchor = time.closest("a") || time;
-    const holder = anchor.parentElement || time.parentElement;
+    const holder = holderFor(article);
     if (!holder) return;
     holder.appendChild(badgeFor(r));
     if (r.score > 0) badged += 1;
