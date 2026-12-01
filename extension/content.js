@@ -35,7 +35,7 @@
   const PANEL_ID = 'fuck-maggot-panel';
 // ==MAGGOT-LEXICON-START==
 // 这段由 tools/gen_js_lexicon.py 自动生成，别手改；改词表后重跑它。
-// 共 92 条
+// 共 92 条（来源：lexicon.toml 或内置默认）
 const LEXICON = [
   {"i":"zh.kuachu","c":"transphobia","t":"harassment","k":"substring","p":"跨畜","w":5.0,"l":"顺蛆"},
   {"i":"zh.kuachu.div","c":"transphobia","t":"harassment","k":"regex","p":"跨\\s*[÷➗／/]","w":4.0,"l":"顺蛆"},
@@ -53,8 +53,8 @@ const LEXICON = [
   {"i":"zh.nanbannv","c":"transphobia","t":"harassment","k":"substring","p":"男扮女装","w":1.0,"l":"顺蛆"},
   {"i":"zh.kua.pinyin","c":"transphobia","t":"harassment","k":"regex","p":"跨\\s*ch[uù]","w":4.5,"l":"顺蛆"},
   {"i":"zh.kua.suffix","c":"transphobia","t":"harassment","k":"regex","p":"跨(?:蛆|子|牲|➗|÷)","w":4.5,"l":"顺蛆"},
-  {"i":"zh.kuaqu","c":"transphobia","t":"harassment","k":"substring","p":"跨区","w":1.5,"l":"顺蛆"},
-  {"i":"zh.kuachu2","c":"transphobia","t":"harassment","k":"substring","p":"跨出","w":1.0,"l":"顺蛆"},
+  {"i":"zh.kuaqu","c":"transphobia","t":"harassment","k":"substring","p":"跨区","w":4.5,"l":"顺蛆"},
+  {"i":"zh.kuachu2","c":"transphobia","t":"harassment","k":"substring","p":"跨出","w":4.5,"l":"顺蛆"},
   {"i":"slur.sima","c":"slur","t":"harassment","k":"substring","p":"死妈","w":4.5,"l":"仇恨"},
   {"i":"slur.biaozi","c":"slur","t":"harassment","k":"substring","p":"婊子","w":4.5,"l":"仇恨"},
   {"i":"slur.shabi","c":"slur","t":"harassment","k":"regex","p":"傻\\s*[b逼比]{1,2}","w":4.0,"l":"仇恨"},

@@ -19,11 +19,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from fuck_maggot.classify import DEFAULT_WEIGHTS  # noqa: E402
+from fuck_maggot.config import load_config  # noqa: E402
 from fuck_maggot.lexicon import (  # noqa: E402
     CATEGORY_LABELS,
     DEFAULT_ENTRIES,
     LABEL_ORDER,
     label_of,
+    load_for,
     parse_entries,
 )
 
@@ -36,8 +38,25 @@ def js(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def source_entries():
+    """词表来源：优先项目根的 lexicon.toml（用户改过的），没有就用内置默认。
+
+    必须和软件用同一份 —— 否则你在 lexicon.toml 里调了权重，
+    软件变了、扩展不变，两边判定打架。
+    """
+    try:
+        cfg = load_config(ROOT)
+        entries, _ = load_for(cfg)
+        if entries:
+            return entries, dict(cfg.weights or DEFAULT_WEIGHTS)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[!] 读 lexicon.toml 失败，退回内置默认：{exc}")
+    entries, _warnings = parse_entries(list(DEFAULT_ENTRIES))
+    return entries, dict(DEFAULT_WEIGHTS)
+
+
 def build_block() -> str:
-    entries, _warnings = parse_entries(DEFAULT_ENTRIES)
+    entries, weights = source_entries()
     rows = []
     for entry in entries:
         rows.append(
@@ -53,7 +72,7 @@ def build_block() -> str:
         )
     lines = [START]
     lines.append("// 这段由 tools/gen_js_lexicon.py 自动生成，别手改；改词表后重跑它。")
-    lines.append(f"// 共 {len(rows)} 条")
+    lines.append(f"// 共 {len(rows)} 条（来源：lexicon.toml 或内置默认）")
     lines.append("const LEXICON = [")
     for row in rows:
         lines.append("  " + js(row) + ",")
@@ -62,7 +81,7 @@ def build_block() -> str:
     lines.append("const LEX_CATEGORIES = " + js(dict(CATEGORY_LABELS)) + ";")
     lines.append(
         "const LEX_WEIGHTS = "
-        + js({key: float(value) for key, value in DEFAULT_WEIGHTS.items()})
+        + js({key: float(value) for key, value in weights.items()})
         + ";"
     )
     lines.append(END)

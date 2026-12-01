@@ -13,7 +13,8 @@ from pathlib import Path
 
 import unittest
 
-from fuck_maggot.lexicon import DEFAULT_ENTRIES, label_of, parse_entries
+from fuck_maggot.config import load_config
+from fuck_maggot.lexicon import DEFAULT_ENTRIES, label_of, load_for, parse_entries
 
 ROOT = Path(__file__).resolve().parents[1]
 USERSCRIPT = ROOT / "extension" / "content.js"
@@ -37,7 +38,13 @@ def js_rows() -> list[dict]:
 
 class JsLexiconTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.py_entries, _ = parse_entries(DEFAULT_ENTRIES)
+        # 和生成器用同一个来源：优先 lexicon.toml，没有就用内置默认
+        try:
+            cfg = load_config(ROOT)
+            entries, _ = load_for(cfg)
+        except Exception:  # noqa: BLE001
+            entries = []
+        self.py_entries = entries or parse_entries(list(DEFAULT_ENTRIES))[0]
         self.js_entries = js_rows()
 
     def test_same_count(self):
