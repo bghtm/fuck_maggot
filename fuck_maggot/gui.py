@@ -1263,6 +1263,18 @@ MOCK_PAGE = r"""<!doctype html>
     </div>
   </div>
 
+  <div data-testid="cellInnerDiv">
+    <div class="av"></div>
+    <div class="main">
+      <div class="head">
+        <a href="/langcard" data-testid="User-Name"><span class="name">没 testid</span><span class="handle">@langcard</span></a>
+        <span class="dot">·</span>
+        <a href="/langcard/status/1900000000000000012"><time datetime="2026-12-01T01:10:00Z">5小时</time></a>
+      </div>
+      <div dir="auto" lang="zh">正文只有 lang 和 dir，没有 testid，跨畜</div>
+    </div>
+  </div>
+
   <article data-testid="tweet">
     <div class="av"></div>
     <div class="main">

@@ -136,7 +136,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '1.9.0';
+  const SCRIPT_VERSION = '1.10.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -295,6 +295,10 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     'article,[role="article"],[data-testid="cellInnerDiv"],[data-maggot-unit="1"]';
   const CARD_SEL = 'article,[role="article"],[data-testid="cellInnerDiv"]';
 
+  // 正文节点：不再只认 testid —— X 换过一次（现在有的页面根本没有
+  // [data-testid="tweetText"]）。正文一定带 lang + dir="auto"，这是稳的。
+  const TEXT_SEL = '[data-testid="tweetText"], [data-testid="tweetTextContainer"], div[dir="auto"][lang]';
+
   function unitOf(el) {
     return el ? el.closest(UNIT_SEL) : null;
   }
@@ -305,7 +309,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const add = (el) => {
       if (el && unitOf(el) === el && !units.includes(el)) units.push(el);
     };
-    for (const text of document.querySelectorAll('[data-testid="tweetText"]')) {
+    for (const text of document.querySelectorAll(TEXT_SEL)) {
       add(unitOf(text));
     }
     for (const card of document.querySelectorAll(CARD_SEL)) add(card);
@@ -328,15 +332,15 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         if (box.closest('article') !== article) continue;
         if (box.querySelector('article')) continue; // 真嵌套的交给它自己
         if (firstBoxName && box.contains(firstBoxName)) continue; // 包住整条卡片 → 不是引用
-        if (!box.querySelector('[data-testid="tweetText"]')) continue;
+        if (!box.querySelector(TEXT_SEL)) continue;
         if (!box.querySelector('[data-testid="User-Name"]')) continue;
         box.dataset.maggotUnit = '1';
         markedHere.push(box);
       }
       // 自检：标完之后本条卡片的正文应该还在。找不到就全撤掉。
       if (markedHere.length) {
-        const ownText = ownQueryAll(article, '[data-testid="tweetText"]');
-        const anyText = article.querySelectorAll('[data-testid="tweetText"]').length;
+        const ownText = ownQueryAll(article, TEXT_SEL);
+        const anyText = article.querySelectorAll(TEXT_SEL).length;
         if (!ownText.length && anyText > 0) {
           for (const box of markedHere) delete box.dataset.maggotUnit;
         }
@@ -362,11 +366,11 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   function textOf(node) {
-    const texts = ownQueryAll(node, '[data-testid="tweetText"]');
+    const texts = ownQueryAll(node, TEXT_SEL);
     if (texts.length) return texts[0].innerText || texts[0].textContent || '';
     // 兜底：万一单元划分出岔子，整条卡片只有一段正文时就用它
     // （只有一段就不可能串位，宁可上标签也别整条没标记）
-    const all = node.querySelectorAll('[data-testid="tweetText"]');
+    const all = node.querySelectorAll(TEXT_SEL);
     if (all.length === 1) return all[0].innerText || all[0].textContent || '';
     return '';
   }
@@ -786,7 +790,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   function applyMask(unit, r) {
     if (!r || !r.masked) return;
-    const textEl = ownQuery(unit, '[data-testid="tweetText"]');
+    const textEl = ownQuery(unit, TEXT_SEL);
     if (!textEl) return;
     if (MASK_STATE.has(textEl)) return; // 已经处理过（不管有没有真的打码）
     // 用和 maskText 同一个来源比较：正文纯文本没变化就别动 DOM
@@ -837,8 +841,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       if (anchor.parentElement) return { parent: anchor.parentElement, before: null };
     }
     const text =
-      ownQuery(unit, '[data-testid="tweetText"]') ||
-      unit.querySelector('[data-testid="tweetText"]');
+      ownQuery(unit, TEXT_SEL) ||
+      unit.querySelector(TEXT_SEL);
     if (text && text.parentElement) {
       return { parent: text.parentElement, before: text };
     }
@@ -1205,30 +1209,50 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // 页面上有卡片却一个胶囊都没画出来时，把每条卡片的关键信息打出来，
   // 用户复制这一行就能定位（比截图快得多）
   function diagnose() {
-    const units = collectUnits().slice(0, 3);
-    const rows = units.map((unit) => {
-      const text = textOf(unit).trim();
-      let score = "n/a";
-      let err = "";
-      if (text) {
-        try {
-          score = scoreText(text).score;
-        } catch (e) {
-          err = String((e && e.message) || e);
+    const counts = {
+      path: location.pathname,
+      article: document.querySelectorAll("article").length,
+      roleArticle: document.querySelectorAll('[role="article"]').length,
+      cell: document.querySelectorAll('[data-testid="cellInnerDiv"]').length,
+      texts: document.querySelectorAll(TEXT_SEL).length,
+      names: document.querySelectorAll('[data-testid="User-Name"]').length,
+    };
+    // 第一条正文节点的祖先链 —— X 换成什么容器，这一串一看就知道
+    const chain = [];
+    let el = document.querySelector(TEXT_SEL);
+    while (el && chain.length < 8) {
+      let tag = el.tagName ? el.tagName.toLowerCase() : "?";
+      const tid = el.getAttribute && el.getAttribute("data-testid");
+      const role = el.getAttribute && el.getAttribute("role");
+      if (tid) tag += `[${tid}]`;
+      if (role) tag += `[role=${role}]`;
+      chain.push(tag);
+      el = el.parentElement;
+    }
+    const units = collectUnits()
+      .filter((unit) => unit.querySelectorAll(TEXT_SEL).length)
+      .slice(0, 3)
+      .map((unit) => {
+        const text = textOf(unit).trim();
+        let score = "n/a";
+        let err = "";
+        if (text) {
+          try {
+            score = scoreText(text).score;
+          } catch (e) {
+            err = String((e && e.message) || e);
+          }
         }
-      }
-      return {
-        tag: unit.tagName.toLowerCase() + (unit.dataset.maggotUnit ? "(quote)" : ""),
-        ownTexts: ownQueryAll(unit, '[data-testid="tweetText"]').length,
-        allTexts: unit.querySelectorAll('[data-testid="tweetText"]').length,
-        textLen: text.length,
-        name: !!unit.querySelector('[data-testid="User-Name"]'),
-        mount: !!mountPoint(unit),
-        score,
-        err,
-      };
-    });
-    console.warn("[maggot] 诊断：" + JSON.stringify(rows));
+        return {
+          tag: unit.tagName.toLowerCase() + (unit.dataset.maggotUnit ? "(quote)" : ""),
+          textLen: text.length,
+          name: !!unit.querySelector('[data-testid="User-Name"]'),
+          mount: !!mountPoint(unit),
+          score,
+          err,
+        };
+      });
+    console.warn("[maggot] 诊断：" + JSON.stringify({ counts, chain, units }));
   }
 
   function tick() {
