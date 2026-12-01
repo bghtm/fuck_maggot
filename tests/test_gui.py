@@ -725,14 +725,6 @@ class GuiTests(unittest.TestCase):
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(ctx.exception.code, 403)
 
-    def test_userscript_is_served(self):
-        with urllib.request.urlopen(self.url("/fuck_maggot_capture.user.js"), timeout=5) as resp:
-            self.assertEqual(resp.status, 200)
-            self.assertIn("text/javascript", resp.headers.get("content-type", ""))
-            body = resp.read().decode("utf-8")
-        self.assertIn("==UserScript==", body)
-        self.assertIn("GM_xmlhttpRequest", body)
-
     def test_mock_page_is_served(self):
         with urllib.request.urlopen(self.url("/notifications"), timeout=5) as resp:
             self.assertEqual(resp.status, 200)

@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "蛆除打辱 · 推文标记",
+  "version": "1.5.0",
+  "description": "在推文上显示分数和可疑标签，命中词自动脱敏。只读页面，不发写请求。",
+  "icons": { "128": "icon128.png" },
+  "permissions": ["cookies"],
+  "host_permissions": ["https://x.com/*", "https://twitter.com/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://x.com/*", "https://twitter.com/*"],
+      "js": ["shim.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

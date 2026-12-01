@@ -1,22 +1,20 @@
-// ==UserScript==
-// @name         蛆除打辱 · 采集器（自动上报）
-// @namespace    fuck_maggot
-// @version      1.4.0
-// @description  只读页面，把通知/回复自动送到本地软件。不发任何写请求，不碰 cookie。
-// @author       you
-// @match        https://x.com/*
-// @match        https://twitter.com/*
-// @grant        GM_setValue
-// @grant        GM_getValue
-// @grant        GM_setClipboard
-// @grant        GM_registerMenuCommand
-// @grant        GM_xmlhttpRequest
-// @grant        GM_cookie
-// @connect      127.0.0.1
-// @connect      localhost
-// @run-at       document-idle
-// @noframes
-// ==/UserScript==
+/* 蛆除打辱 · 浏览器扩展的内容脚本
+ *
+ * 由 extension/manifest.json 作为 content script 注入 x.com / twitter.com。
+ *   - 词表在下面的 LEXICON 块里，由 tools/gen_js_lexicon.py 从 Python 侧生成
+ *   - 版本号在 SCRIPT_VERSION；manifest.json 的 version 由 tools/install_extension.py 同步
+ *   - shim.js 会先注入，补上 GM_getValue / GM_setValue（存 localStorage）
+ *
+ * 它做什么：
+ *   在通知页 / 推文页盯着 DOM，给每条推文打分、把分数和标签画在作者那一行、
+ *   命中的词打码，并把内容往本机软件送（软件没开就只本地显示）。
+ *
+ * 它不做什么：
+ *   不发任何写请求（不拉黑 / 不举报），不读 cookie，不上传别的地方。
+ *
+ * 为什么用 fetch 而不是 GM_xmlhttpRequest：
+ *   扩展里没有 GM_*；本机服务对 x.com 放行了 CORS，所以直接用 fetch。
+ */
 
 /*
  * 它做什么：
@@ -137,9 +135,8 @@ const LEX_CATEGORIES = {"transphobia":"反跨侮辱","slur":"侮辱词","threat"
 const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"dogwhistle":2.0,"dogwhistle_aggressive":5.5,"aggression_gate":1.5,"opinion":0.7};
 // ==MAGGOT-LEXICON-END==
 
-  // 版本号直接读油猴的 @version，免得面板上写的和实际装的对不上
-  const SCRIPT_VERSION =
-    (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '1.4.0';
+  // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
+  const SCRIPT_VERSION = '1.5.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -551,7 +548,22 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   let loginPushed = false;
 
-  async function pushLogin(silent) {
+  // —— 读自己的登录 cookie ——
+  // 扩展里由后台 service worker 用 chrome.cookies 读（有 cookies 权限，能读 HttpOnly）；
+  // 没有扩展上下文就退回 GM_cookie（留着兼容）。
+  async function readCookieJar() {
+    try {
+      if (
+        typeof chrome !== "undefined" &&
+        chrome.runtime &&
+        typeof chrome.runtime.sendMessage === "function"
+      ) {
+        const res = await chrome.runtime.sendMessage({ type: "maggot-cookies" });
+        if (res && res.jar && res.jar.auth_token) return res.jar;
+      }
+    } catch (e) {
+      /* 不在扩展上下文里 */
+    }
     const jar = {};
     for (const name of ["auth_token", "ct0", "twid"]) {
       const items = await gmCookieList(name);
@@ -559,9 +571,14 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         jar[name] = items[0].value;
       }
     }
+    return jar;
+  }
+
+  async function pushLogin(silent) {
+    const jar = await readCookieJar();
     if (!jar.auth_token || !jar.ct0) {
       if (!silent) {
-        setNotice("读不到登录 cookie —— 油猴没给 GM_cookie 权限，只能手动填", 7000);
+        setNotice("读不到登录 cookie —— 请在软件里手动填一次", 7000);
       }
       return false;
     }
@@ -1420,7 +1437,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   async function copyAll() {
     const items = Array.from(seen.values());
-    const text = JSON.stringify({ source: 'userscript', count: items.length, items }, null, 2);
+    const text = JSON.stringify({ source: 'extension', count: items.length, items }, null, 2);
     try {
       if (typeof GM_setClipboard === 'function') GM_setClipboard(text, 'text');
       else await navigator.clipboard.writeText(text);

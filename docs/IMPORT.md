@@ -2,11 +2,11 @@
 
 `fuck-maggot import <file>` 认下面这些。用 `-` 表示从 stdin 读（方便管道 / 剪贴板）。
 
-## 1. 油猴脚本导出的 JSON（推荐）
+## 1. 扩展面板导出的 JSON（推荐）
 
 ```json
 {
-  "source": "userscript",
+  "source": "extension",
   "page": "https://x.com/notifications",
   "exported_at": "2026-11-29T15:00:00.000Z",
   "count": 2,

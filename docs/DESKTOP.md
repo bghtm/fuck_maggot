@@ -61,8 +61,7 @@ exe 放在哪个目录，配置和数据就在哪个目录（不会写到系统�
 ├─ fuck_maggot.exe
 ├─ config.toml            ← 首次运行自动生成（已有就不动）
 ├─ lexicon.toml           ← 同上
-├─ userscript/
-│   └─ fuck_maggot_capture.user.js   ← 首次运行自动放出来，拖进油猴即可
+├─ extension/            ← 首次运行自动放出来（装扩展时选这个文件夹）
 ├─ secrets/cookies.json   ← 你自己放的，或者界面上粘
 └─ data/
     ├─ maggot.db          ← 采集到的条目
@@ -100,7 +99,7 @@ exe 放在哪个目录，配置和数据就在哪个目录（不会写到系统�
 
 ## 链接为什么走系统浏览器
 
-应用窗口用的是**独立的 Edge profile**（`data/appwindow`），里面没有你的登录态、也没装油猴脚本。
+应用窗口用的是**独立的 Edge profile**（`data/appwindow`），里面没有你的登录态、也没装扩展。
 所以「打开原帖 / 作者 / 举报」不是在窗口里开标签，而是把 URL 交给本机：
 
 ```

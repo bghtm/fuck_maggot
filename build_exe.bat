@@ -13,7 +13,7 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed ^
   --icon assets\maggot.ico ^
   --add-data "config.toml;defaults" ^
   --add-data "lexicon.toml;defaults" ^
-  --add-data "userscript\fuck_maggot_capture.user.js;defaults\userscript" ^
+  --add-data "extension;defaults\extension" ^
   --add-data "assets\maggot.ico;assets" ^
   --hidden-import fuck_maggot.desktop ^
   --hidden-import fuck_maggot.tray ^

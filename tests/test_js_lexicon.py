@@ -16,7 +16,7 @@ import unittest
 from fuck_maggot.lexicon import DEFAULT_ENTRIES, label_of, parse_entries
 
 ROOT = Path(__file__).resolve().parents[1]
-USERSCRIPT = ROOT / "userscript" / "fuck_maggot_capture.user.js"
+USERSCRIPT = ROOT / "extension" / "content.js"
 
 START = "// ==MAGGOT-LEXICON-START=="
 END = "// ==MAGGOT-LEXICON-END=="

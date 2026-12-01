@@ -27,7 +27,7 @@ from fuck_maggot.lexicon import (  # noqa: E402
     parse_entries,
 )
 
-TARGET = ROOT / "userscript" / "fuck_maggot_capture.user.js"
+TARGET = ROOT / "extension" / "content.js"
 START = "// ==MAGGOT-LEXICON-START=="
 END = "// ==MAGGOT-LEXICON-END=="
 

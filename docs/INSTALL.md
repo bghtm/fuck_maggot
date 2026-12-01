@@ -10,7 +10,7 @@
 ## 第 0 步：确认系统
 
 - Windows 10 / 11
-- 浏览器：Chrome / Edge（装 Tampermonkey 用）
+- 浏览器：Chrome / Edge（装扩展用）
 - 磁盘：几十 MB
 
 ---
@@ -125,20 +125,20 @@ python -m fuck_maggot whoami      # 顺便看 user_id（本地读 cookie，不�
 
 ---
 
-## 第 5 步：装采集脚本
+## 第 5 步：装浏览器扩展
 
-1. 浏览器装 [Tampermonkey](https://www.tampermonkey.net/)
-2. Tampermonkey 面板 → 「添加新脚本」
-3. 把 `userscript\fuck_maggot_capture.user.js` 全文粘进去 → Ctrl+S 保存
-4. 打开 <https://x.com/notifications>，右下角出现「蛆虫扫地机 · 采集」面板
+1. 打开 `edge://extensions`（Chrome：`chrome://extensions`）
+2. 打开「开发人员模式」→ 点「加载解压缩的扩展」
+3. 选项目里的 `extension` 文件夹 → 确定
+4. 打开 <https://x.com/notifications>，推文作者名那一行出现胶囊，右下角出现面板
 
-**注意**：这个脚本只读页面，**不发任何请求**，也不碰你的 ck。
+**注意**：这个扩展只读页面，**不发任何写请求**（不拉黑/不举报）；cookie 只在本地发给 127.0.0.1 的软件。
 
 ---
 
 ## 第 6 步：让采集器连上软件
 
-**不用手动导出。** 油猴脚本会自己把通知页/回复页上的新卡片送到本地软件，
+**不用手动导出。** 扩展会自己把通知页/回复页上的新卡片送到本地软件，
 前提是界面开着（`启动界面.bat`）。
 
 连接参数在 `config.toml`：
@@ -159,12 +159,12 @@ port = 8765
 
 如果 8765 在本机绑不上（Windows 会预留某些端口，bind 时报 `WinError 10013`），
 软件会自动往后找 8766 / 8767 / 18080… 并在终端告诉你实际用了哪个。
-油猴那边按同样的顺序自己探，**一般不用手动改**。
+扩展那边按同样的顺序自己探，**一般不用手动改**。
 
 只有一种情况要手动设：你想固定用别的端口。那就改 `config.toml` 的 `[bridge] port`，
-再去油猴面板点「设置端口/口令」填同一个。
+再去扩展面板点「设置端口/口令」填同一个。
 
-**连上没？** 油猴面板显示 `● 已连接`，界面顶部显示 `采集器 N 条`。
+**连上没？** 扩展面板显示 `● 已连接`，界面顶部显示 `采集器 N 条`。
 
 面板按钮：
 
@@ -296,7 +296,7 @@ https://x.com/demo_dog/status/1900000000000000456
 
 ## 第 9 步：粘贴导入（不想开采集器时用）
 
-导航栏的「**粘贴导入**」：把油猴导出的 JSON、或者每行 `@handle<TAB>正文` 粘进去，
+导航栏的「**粘贴导入**」：把扩展面板导出的 JSON、或者每行 `@handle<TAB>正文` 粘进去，
 点「导入并判定」。
 
 - **自动去重**：已经在库里的、已经处理过的，都会跳过
@@ -391,12 +391,12 @@ PATH 没配。重装 Python 时勾「Add python.exe to PATH」。
 
 **端口被占用 / `WinError 10013`**
 8765 被占或被抓 Windows 预留了，软件会自动换到 8766、8767… 并在终端打印实际端口。
-油猴会自动探到，不用管。想固定：
+扩展会自动探到，不用管。想固定：
 
 ```powershell
 python -m fuck_maggot gui --port 18080
 ```
-或者改 `config.toml` 的 `[bridge] port`，然后去油猴面板点「设置端口/口令」填同一个。
+或者改 `config.toml` 的 `[bridge] port`，然后去扩展面板点「设置端口/口令」填同一个。
 
 **`doctor --online` 里 `verify_credentials: FAIL HTTP 404`**
 正常，不是你的问题。X 把这个端点下线了。能用的只剩 `blocks/list`、`mutes/users/list`
@@ -406,9 +406,9 @@ handle 用 `fuck-maggot me 你的handle` 设。
 **采集器显示 `✕ 未连接` / 界面顶部一直是「采集器未连接」**
 按顺序查：
 1. 界面开着吗？（`启动界面.bat` 的窗口不能关）
-2. 端口一致吗？终端打印的端口 vs 油猴面板里设的端口
-3. 口令一致吗？`config.toml` 的 `[bridge] token` vs 油猴面板里的口令
-4. 点一下油猴面板的「立即上报」，看报什么错
+2. 端口一致吗？终端打印的端口 vs 扩展面板里设的端口
+3. 口令一致吗？`config.toml` 的 `[bridge] token` vs 扩展面板里的口令
+4. 点一下扩展面板的「立即上报」，看报什么错
 
 **采集器显示 `● 已连接` 但界面没新条目**
 说明数据到了但都是重复的（服务端按推文 id 去重）。换个页面或往下滚一屏再试。
@@ -417,8 +417,8 @@ handle 用 `fuck-maggot me 你的handle` 设。
 界面地址里的 `?t=...` 是这次运行时生成的一次性 token，**必须带**。
 直接从终端里复制完整地址，别手打。关掉终端窗口服务就停了。
 
-**油猴面板没出现**
-- Tampermonkey 里确认脚本启用、`@match` 命中 x.com
+**扩展面板没出现**
+- `edge://extensions` 里确认扩展是启用状态，且没被「站点访问权限」拦掉
 - X 是单页应用，切页后面板可能被重渲染顶掉，脚本每 4 秒会补回来
 - 还不行就刷新页面
 
@@ -438,14 +438,15 @@ X 改了 `data-testid`。打开 F12 看回复卡片结构，改脚本里
 `data\maggot.db`。删掉（连同 `-wal` `-shm`）就从头开始，没有别的副本。
 
 **怎么彻底卸载**
-删掉整个 `fuck_maggot` 文件夹，再在 Tampermonkey 里删掉采集脚本。没有注册表、没有服务、没有开机启动。
+删掉整个 `fuck_maggot` 文件夹，再到 `edge://extensions` 里移除「蛆除打辱 · 推文标记」。
+没有注册表、没有服务、没有开机启动。
 
 ---
 
 ## 一句话流程
 
 ```
-装 Python → 放 ck → 装油猴 → python -m fuck_maggot me 你的handle
+装 Python → 放 ck → 装扩展 → python -m fuck_maggot me 你的handle
    → 双击 启动界面.bat（界面开着别关）→ 打开 x.com/notifications（自动上报）
    → 界面里勾选 → 批量拉黑 → 逐条处理隐藏/举报 → report
 ```

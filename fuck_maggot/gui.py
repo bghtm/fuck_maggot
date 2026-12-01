@@ -521,13 +521,6 @@ class Handler(BaseHTTPRequestHandler):
                     "auth": self._bridge_ok(provided) or self._token_ok(provided),
                 }
             )
-        if parsed.path == "/fuck_maggot_capture.user.js":
-            # 把采集脚本本身也放出来：用浏览器打开这个地址，
-            # 油猴会直接拦成「安装脚本」页，省得手动复制粘贴
-            script = Path(__file__).resolve().parents[1] / "userscript" / "fuck_maggot_capture.user.js"
-            if not script.exists():
-                return self._json({"ok": False, "message": "找不到采集脚本"}, 404)
-            return self._send(200, script.read_bytes(), "text/javascript; charset=utf-8")
         if parsed.path == "/notifications":
             # 本机自测页：一段假的 X 通知流，用来看采集器把分数/标签画成什么样。
             # 静态页面、不含任何数据，所以不要求 token。

@@ -139,15 +139,13 @@ def ensure_defaults(root: Path) -> list[str]:
         if not target.exists() and (source / name).exists():
             shutil.copyfile(source / name, target)
             created.append(name)
-    # 采集脚本也放一份出来，方便用户拖进 Tampermonkey
-    script = source / "userscript" / "fuck_maggot_capture.user.js"
-    if script.exists():
-        target_dir = root / "userscript"
-        target_dir.mkdir(parents=True, exist_ok=True)
-        target = target_dir / script.name
-        if not target.exists():
-            shutil.copyfile(script, target)
-            created.append(f"userscript/{script.name}")
+    # 浏览器扩展也放一份出来：用户「加载解压缩的扩展」时直接选这个文件夹
+    ext_src = source / "extension"
+    if ext_src.exists():
+        target_dir = root / "extension"
+        if not target_dir.exists():
+            shutil.copytree(ext_src, target_dir)
+            created.append("extension/")
     return created
 
 
@@ -242,7 +240,7 @@ class DesktopShell:
             ),
             MenuItem(separator=True),
             MenuItem("打开数据文件夹", lambda: os.startfile(self.cfg.data_dir)),  # noqa: S606
-            MenuItem("打开采集脚本文件夹", self.open_userscript),
+            MenuItem("打开扩展文件夹", self.open_extension),
             MenuItem(separator=True),
             MenuItem(
                 "关闭界面窗口（后台继续记录）",
@@ -258,13 +256,13 @@ class DesktopShell:
         copy_text(text)
         log("已复制采集器端口口令: " + text)
 
-    def open_userscript(self) -> None:
-        folder = app_root() / "userscript"
+    def open_extension(self) -> None:
+        folder = app_root() / "extension"
         folder.mkdir(parents=True, exist_ok=True)
         try:
             os.startfile(folder)  # noqa: S606
         except Exception:
-            log("打开脚本文件夹失败:\n" + traceback.format_exc())
+            log("打开扩展文件夹失败:\n" + traceback.format_exc())
 
     # —— 生命周期 ——
     def run(self, *, open_now: bool = True) -> None:
