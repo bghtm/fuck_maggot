@@ -1275,6 +1275,20 @@ MOCK_PAGE = r"""<!doctype html>
     </div>
   </div>
 
+  <div data-testid="cellInnerDiv">
+    <div role="article" class="main">
+      <div class="head">
+        <span class="dot">↻ 转帖了</span>
+      </div>
+      <div class="head">
+        <a href="/nested" data-testid="User-Name"><span class="name">嵌套卡片</span><span class="handle">@nested</span></a>
+        <span class="dot">·</span>
+        <a href="/nested/status/1900000000000000013"><time datetime="2026-12-01T01:15:00Z">5小时</time></a>
+      </div>
+      <div data-testid="tweetText">转帖套了两层容器，跨畜</div>
+    </div>
+  </div>
+
   <article data-testid="tweet">
     <div class="av"></div>
     <div class="main">

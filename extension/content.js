@@ -136,7 +136,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '1.10.0';
+  const SCRIPT_VERSION = '1.11.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -304,16 +304,26 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   // 页面上的候选卡片：所有正文节点所属的容器 + 所有 article
+  // ★ 只保留**最内层**：X 常常是 cellInnerDiv > div[role=article] > 正文，
+  // 两层都当卡片的话，同一段正文会被装饰两次、而且彼此的「已经画过」检查
+  // 互相看不见 —— 表现就是同一个位置每隔几秒多一个胶囊，越堆越多。
   function collectUnits() {
-    const units = [];
+    const all = [];
     const add = (el) => {
-      if (el && unitOf(el) === el && !units.includes(el)) units.push(el);
+      if (el && unitOf(el) === el && !all.includes(el)) all.push(el);
     };
     for (const text of document.querySelectorAll(TEXT_SEL)) {
       add(unitOf(text));
     }
     for (const card of document.querySelectorAll(CARD_SEL)) add(card);
-    return units;
+    // 只去掉「自己没有正文、纯属外壳」的容器（比如 cellInnerDiv 套着
+    // div[role=article]）。注意不能只看包含关系：一条转帖卡片的 <article> 里
+    // 还套着引用块，那个也必须保留，否则转帖本身就没有胶囊了。
+    return all.filter(
+      (unit) =>
+        ownQueryAll(unit, TEXT_SEL).length > 0 ||
+        !all.some((other) => other !== unit && unit.contains(other))
+    );
   }
 
   // 把引用块标成单元（幂等，每次扫描先跑一遍）
@@ -852,12 +862,21 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   function decorate(unit, r) {
     if (!unit || !r) return;
     ensureStyle();
-    if (ownQuery(unit, ".maggot-badge")) return;
+    // 去重：记住「这条卡片上我自己画的胶囊」。还在页面上就跳过；
+    // 被 React 换掉/删掉了就重画。
+    // 不能用「单元里有没有 .maggot-badge」判断 —— 嵌套容器时胶囊会挂在单元外面，
+    // 那样每轮扫描都查不到，于是每隔几秒多一个，堆成一列。
+    const existing = unit.__maggotBadge;
+    if (existing && existing.isConnected) return;
+    // 只认「属于本单元」的胶囊：引用块里那个不算，否则转帖卡片会被误判成已画过
+    if (!existing && ownQueryAll(unit, ".maggot-badge").length) return;
     const mount = mountPoint(unit);
     if (!mount) return;
     const badge = badgeFor(r);
     if (mount.before) mount.parent.insertBefore(badge, mount.before);
     else mount.parent.appendChild(badge);
+    unit.__maggotBadge = badge;
+    unit.dataset.maggotDone = "1";
     if (r.score > 0) badged += 1;
     applyMask(unit, r);
   }
