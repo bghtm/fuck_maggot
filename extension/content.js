@@ -136,7 +136,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '1.8.0';
+  const SCRIPT_VERSION = '1.9.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -287,13 +287,29 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   // ———————— 从 DOM 抽取 ————————
   // —— 「一条推文」的边界 ——
-  // 一条卡片 = 一个 <article>；引用推文是**卡片里的另一坨内容**，X 用的是
-  // <div role="link">（不是 <article>），所以也要当成一条独立推文来处理，
-  // 不然引用那条既没有胶囊也不会打码。
-  const UNIT_SEL = 'article,[data-maggot-unit="1"]';
+  // 不能只认 <article>：X 换过容器（现在是 div[data-testid=cellInnerDiv]，
+  // 也有 [role=article] 的写法）。一旦容器变了，按 article 扫就是 0 命中 ——
+  // 表现是「扫到 N 条卡片但没有画出任何胶囊」，而且那 N 条里连正文都没有。
+  // 所以：以「正文」为锚点找卡片，再把这些容器都当候选。
+  const UNIT_SEL =
+    'article,[role="article"],[data-testid="cellInnerDiv"],[data-maggot-unit="1"]';
+  const CARD_SEL = 'article,[role="article"],[data-testid="cellInnerDiv"]';
 
   function unitOf(el) {
     return el ? el.closest(UNIT_SEL) : null;
+  }
+
+  // 页面上的候选卡片：所有正文节点所属的容器 + 所有 article
+  function collectUnits() {
+    const units = [];
+    const add = (el) => {
+      if (el && unitOf(el) === el && !units.includes(el)) units.push(el);
+    };
+    for (const text of document.querySelectorAll('[data-testid="tweetText"]')) {
+      add(unitOf(text));
+    }
+    for (const card of document.querySelectorAll(CARD_SEL)) add(card);
+    return units;
   }
 
   // 把引用块标成单元（幂等，每次扫描先跑一遍）
@@ -303,7 +319,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // 标成单元，这条卡片自己的正文就会被 ownQuery 排除掉 —— 表现就是**完全没有胶囊**。
   // 所以：只认「不包含本条作者名」的块，标完再自检一次，破坏就撤销。
   function markUnits() {
-    for (const article of document.querySelectorAll('article')) {
+    for (const article of document.querySelectorAll(CARD_SEL)) {
       // 用未过滤的第一个 User-Name：它一定是本条作者自己的
       const firstBoxName = article.querySelector('[data-testid="User-Name"]');
       const markedHere = [];
@@ -520,8 +536,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     } catch (e) {
       console.warn('[maggot] 标记引用块失败，跳过本轮标记：', e);
     }
-    // 卡片 = article + 被标出来的引用块。引用推文也要单独判定、单独上标签。
-    const nodes = document.querySelectorAll('[data-maggot-unit="1"], article');
+    // 卡片 = 正文所属容器（article / role=article / cellInnerDiv）+ 被标出来的引用块
+    const nodes = collectUnits();
     let added = 0;
     for (const node of nodes) {
       if (unitOf(node) !== node) continue; // 只处理顶层单元
@@ -1189,8 +1205,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // 页面上有卡片却一个胶囊都没画出来时，把每条卡片的关键信息打出来，
   // 用户复制这一行就能定位（比截图快得多）
   function diagnose() {
-    const rows = [];
-    for (const unit of Array.from(document.querySelectorAll("article")).slice(0, 3)) {
+    const units = collectUnits().slice(0, 3);
+    const rows = units.map((unit) => {
       const text = textOf(unit).trim();
       let score = "n/a";
       let err = "";
@@ -1201,17 +1217,17 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
           err = String((e && e.message) || e);
         }
       }
-      rows.push({
+      return {
+        tag: unit.tagName.toLowerCase() + (unit.dataset.maggotUnit ? "(quote)" : ""),
         ownTexts: ownQueryAll(unit, '[data-testid="tweetText"]').length,
         allTexts: unit.querySelectorAll('[data-testid="tweetText"]').length,
         textLen: text.length,
         name: !!unit.querySelector('[data-testid="User-Name"]'),
         mount: !!mountPoint(unit),
-        units: unit.querySelectorAll("[data-maggot-unit]").length,
         score,
         err,
-      });
-    }
+      };
+    });
     console.warn("[maggot] 诊断：" + JSON.stringify(rows));
   }
 
@@ -1233,11 +1249,11 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     // 在控制台打一次，方便把原因发出来（每 30 秒最多一次）
     const now = Date.now();
     if (now - diagAt > 30000) {
-      const articles = document.querySelectorAll("article").length;
+      const cards = collectUnits().length;
       const badges = document.querySelectorAll(".maggot-badge").length;
-      if (articles > 0 && badges === 0) {
+      if (cards > 0 && badges === 0) {
         diagAt = now;
-        console.warn(`[maggot] 扫描到 ${articles} 条卡片但没有画出任何胶囊。`);
+        console.warn(`[maggot] 找到 ${cards} 条卡片但没有画出任何胶囊。`);
         diagnose();
       }
     }

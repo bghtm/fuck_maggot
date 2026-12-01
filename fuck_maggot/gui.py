@@ -1251,6 +1251,18 @@ MOCK_PAGE = r"""<!doctype html>
     </div>
   </article>
 
+  <div data-testid="cellInnerDiv">
+    <div class="av"></div>
+    <div class="main">
+      <div class="head">
+        <a href="/cellcard" data-testid="User-Name"><span class="name">新结构</span><span class="handle">@cellcard</span></a>
+        <span class="dot">·</span>
+        <a href="/cellcard/status/1900000000000000011"><time datetime="2026-12-01T01:05:00Z">5小时</time></a>
+      </div>
+      <div data-testid="tweetText">推文不在 article 里了，跨畜</div>
+    </div>
+  </div>
+
   <article data-testid="tweet">
     <div class="av"></div>
     <div class="main">

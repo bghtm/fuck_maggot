@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "蛆除打辱 · 推文标记",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "在推文上显示分数和可疑标签，命中词自动脱敏。只读页面，不发写请求。",
   "icons": {
     "128": "icon128.png"
