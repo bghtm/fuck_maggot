@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         蛆除打辱 · 采集器（自动上报）
 // @namespace    fuck_maggot
-// @version      1.0.0
+// @version      1.1.0
 // @description  只读页面，把通知/回复自动送到本地软件。不发任何写请求，不碰 cookie。
 // @author       you
 // @match        https://x.com/*
@@ -35,9 +35,100 @@
   'use strict';
 
   const PANEL_ID = 'fuck-maggot-panel';
+// ==MAGGOT-LEXICON-START==
+// 这段由 tools/gen_js_lexicon.py 自动生成，别手改；改词表后重跑它。
+// 共 81 条
+const LEXICON = [
+  {"i":"zh.kuachu","c":"transphobia","t":"harassment","k":"substring","p":"跨畜","w":5.0,"l":"顺蛆"},
+  {"i":"zh.kuachu.div","c":"transphobia","t":"harassment","k":"regex","p":"跨\\s*[÷➗／/]","w":4.0,"l":"顺蛆"},
+  {"i":"zh.yanhuo","c":"transphobia","t":"harassment","k":"substring","p":"阉货","w":4.5,"l":"顺蛆"},
+  {"i":"zh.renyao","c":"transphobia","t":"harassment","k":"substring","p":"人妖","w":4.0,"l":"顺蛆"},
+  {"i":"zh.sibiantai","c":"transphobia","t":"harassment","k":"substring","p":"死变态","w":3.0,"l":"顺蛆"},
+  {"i":"zh.zhengchangren","c":"transphobia","t":"harassment","k":"substring","p":"正常人都不会","w":2.0,"l":"顺蛆"},
+  {"i":"zh.yan.regex","c":"transphobia","t":"harassment","k":"regex","p":"(?:阉|骟)(?:了|掉|割|货)","w":3.0,"l":"顺蛆"},
+  {"i":"zh.xinlijibing","c":"transphobia","t":"harassment","k":"substring","p":"心理疾病","w":1.5,"l":"顺蛆"},
+  {"i":"zh.jingshenbing","c":"transphobia","t":"harassment","k":"substring","p":"精神病","w":1.0,"l":"顺蛆"},
+  {"i":"zh.nanbannv","c":"transphobia","t":"harassment","k":"substring","p":"男扮女装","w":1.0,"l":"顺蛆"},
+  {"i":"zh.kua.pinyin","c":"transphobia","t":"harassment","k":"regex","p":"跨\\s*ch[uù]","w":4.5,"l":"顺蛆"},
+  {"i":"zh.kua.suffix","c":"transphobia","t":"harassment","k":"regex","p":"跨(?:蛆|子|牲|➗|÷)","w":4.5,"l":"顺蛆"},
+  {"i":"zh.kuaqu","c":"transphobia","t":"harassment","k":"substring","p":"跨区","w":1.5,"l":"顺蛆"},
+  {"i":"zh.kuachu2","c":"transphobia","t":"harassment","k":"substring","p":"跨出","w":1.0,"l":"顺蛆"},
+  {"i":"slur.sima","c":"slur","t":"harassment","k":"substring","p":"死妈","w":4.5,"l":"仇恨"},
+  {"i":"slur.biaozi","c":"slur","t":"harassment","k":"substring","p":"婊子","w":4.5,"l":"仇恨"},
+  {"i":"slur.shabi","c":"slur","t":"harassment","k":"regex","p":"傻\\s*[b逼比]{1,2}","w":4.0,"l":"仇恨"},
+  {"i":"slur.shaba","c":"slur","t":"harassment","k":"substring","p":"煞笔","w":3.5,"l":"仇恨"},
+  {"i":"slur.naocan","c":"slur","t":"harassment","k":"substring","p":"脑残","w":3.5,"l":"仇恨"},
+  {"i":"slur.zhizhang","c":"slur","t":"harassment","k":"substring","p":"智障","w":2.5,"l":"仇恨"},
+  {"i":"slur.naotan","c":"slur","t":"harassment","k":"substring","p":"脑瘫","w":2.0,"l":"仇恨"},
+  {"i":"slur.nt","c":"slur","t":"harassment","k":"word","p":"nt","w":1.8,"l":"仇恨"},
+  {"i":"en.tranny","c":"slur","t":"harassment","k":"word","p":"tranny","w":5.0,"l":"仇恨"},
+  {"i":"en.faggot","c":"slur","t":"harassment","k":"word","p":"faggot","w":5.0,"l":"仇恨"},
+  {"i":"en.troon","c":"slur","t":"harassment","k":"word","p":"troon","w":4.5,"l":"仇恨"},
+  {"i":"en.shemale","c":"slur","t":"harassment","k":"word","p":"shemale","w":4.5,"l":"仇恨"},
+  {"i":"en.groomer","c":"slur","t":"harassment","k":"word","p":"groomer","w":3.5,"l":"仇恨"},
+  {"i":"en.biomale","c":"slur","t":"harassment","k":"substring","p":"biological male","w":1.5,"l":"仇恨"},
+  {"i":"en.mentallyill","c":"slur","t":"harassment","k":"substring","p":"mentally ill","w":1.5,"l":"仇恨"},
+  {"i":"en.41percent","c":"slur","t":"harassment","k":"regex","p":"\\b41\\s?%","w":3.5,"l":"仇恨"},
+  {"i":"en.killyourself","c":"threat","t":"harassment","k":"substring","p":"kill yourself","w":6.0,"l":"仇恨"},
+  {"i":"en.kys","c":"threat","t":"harassment","k":"word","p":"kys","w":5.0,"l":"仇恨"},
+  {"i":"zh.siquanjia","c":"threat","t":"harassment","k":"substring","p":"死全家","w":5.0,"l":"仇恨"},
+  {"i":"zh.qusi","c":"threat","t":"harassment","k":"substring","p":"去死","w":4.0,"l":"仇恨"},
+  {"i":"zh.nimasile","c":"threat","t":"harassment","k":"substring","p":"你妈死了","w":3.5,"l":"仇恨"},
+  {"i":"en.rope","c":"threat","t":"harassment","k":"word","p":"rope","w":1.0,"l":"仇恨"},
+  {"i":"zh.huobuguo30","c":"threat","t":"harassment","k":"regex","p":"活不过\\s*(?:30|三十五|35|四十|40)","w":4.5,"l":"仇恨"},
+  {"i":"zh.hainengji","c":"threat","t":"harassment","k":"regex","p":"还能活几年","w":3.0,"l":"仇恨"},
+  {"i":"zh.bigou","c":"threat","t":"harassment","k":"regex","p":"没.{0,6}狗.{0,4}活[得的]?长","w":4.0,"l":"仇恨"},
+  {"i":"zh.lanpigu","c":"slur","t":"harassment","k":"substring","p":"烂屁股","w":3.0,"l":"仇恨"},
+  {"i":"zh.piyan","c":"slur","t":"harassment","k":"substring","p":"屁眼","w":2.0,"l":"仇恨"},
+  {"i":"spam.tme","c":"spam","t":"harassment","k":"regex","p":"(?:t\\.me|wa\\.me)/","w":3.0,"l":""},
+  {"i":"spam.invest","c":"spam","t":"harassment","k":"regex","p":"(?:带单|返利|日入|保本|稳赚|内部渠道)","w":2.0,"l":""},
+  {"i":"spam.freegroup","c":"spam","t":"harassment","k":"regex","p":"(?:免费|福利).{0,8}(?:私信|加我|进群)","w":2.5,"l":""},
+  {"i":"spam.onlyfans","c":"spam","t":"harassment","k":"substring","p":"onlyfans","w":1.5,"l":""},
+  {"i":"nat.wunaoaiguo","c":"nationalism","t":"opinion","k":"substring","p":"无脑爱国","w":3.0,"l":"粉蛆"},
+  {"i":"nat.aiguowunao","c":"nationalism","t":"opinion","k":"substring","p":"爱国无脑","w":3.0,"l":"粉蛆"},
+  {"i":"nat.gunchu","c":"nationalism","t":"opinion","k":"substring","p":"滚出中国","w":3.0,"l":"粉蛆"},
+  {"i":"nat.gunchuguo","c":"nationalism","t":"opinion","k":"substring","p":"滚出国","w":3.0,"l":"粉蛆"},
+  {"i":"nat.henguodang","c":"nationalism","t":"opinion","k":"substring","p":"恨国党","w":2.5,"l":"粉蛆"},
+  {"i":"nat.duanqiwan","c":"nationalism","t":"opinion","k":"substring","p":"端起碗吃饭","w":2.5,"l":"粉蛆"},
+  {"i":"nat.didaozi","c":"nationalism","t":"opinion","k":"substring","p":"递刀子","w":2.0,"l":"粉蛆"},
+  {"i":"nat.feichunjihuai","c":"nationalism","t":"opinion","k":"substring","p":"非蠢即坏","w":2.0,"l":"粉蛆"},
+  {"i":"nat.guijiu","c":"nationalism","t":"opinion","k":"substring","p":"跪久了","w":2.0,"l":"粉蛆"},
+  {"i":"nat.chongyang","c":"nationalism","t":"opinion","k":"substring","p":"崇洋媚外","w":2.0,"l":"粉蛆"},
+  {"i":"nat.dashidafei","c":"nationalism","t":"opinion","k":"substring","p":"大是大非","w":1.5,"l":"粉蛆"},
+  {"i":"nat.piguwai","c":"nationalism","t":"opinion","k":"substring","p":"屁股歪","w":1.5,"l":"粉蛆"},
+  {"i":"nat.jingwai","c":"nationalism","t":"opinion","k":"substring","p":"境外势力","w":1.5,"l":"粉蛆"},
+  {"i":"nat.gongzhi","c":"nationalism","t":"opinion","k":"substring","p":"公知","w":2.0,"l":"粉蛆"},
+  {"i":"nat.baizuo","c":"nationalism","t":"opinion","k":"substring","p":"白左","w":2.0,"l":"粉蛆"},
+  {"i":"nat.lizhongke","c":"nationalism","t":"opinion","k":"substring","p":"理中客","w":2.0,"l":"粉蛆"},
+  {"i":"nat.hanjian","c":"nationalist_slur","t":"harassment","k":"substring","p":"汉奸","w":3.5,"l":"粉蛆"},
+  {"i":"nat.maiguozei","c":"nationalist_slur","t":"harassment","k":"substring","p":"卖国贼","w":3.5,"l":"粉蛆"},
+  {"i":"nat.zhiren","c":"nationalist_slur","t":"harassment","k":"substring","p":"殖人","w":3.5,"l":"粉蛆"},
+  {"i":"nat.zhizi","c":"nationalist_slur","t":"harassment","k":"substring","p":"殖子","w":3.0,"l":"粉蛆"},
+  {"i":"nat.zhichu","c":"nationalist_slur","t":"harassment","k":"substring","p":"殖蛆","w":4.0,"l":"粉蛆"},
+  {"i":"nat.fanzei","c":"nationalist_slur","t":"harassment","k":"substring","p":"反贼","w":3.5,"l":"粉蛆"},
+  {"i":"nat.yangnu","c":"nationalist_slur","t":"harassment","k":"substring","p":"洋奴","w":3.0,"l":"粉蛆"},
+  {"i":"nat.muyangquan","c":"nationalist_slur","t":"harassment","k":"substring","p":"慕洋犬","w":3.5,"l":"粉蛆"},
+  {"i":"nat.xiangjiaoren","c":"nationalist_slur","t":"harassment","k":"substring","p":"香蕉人","w":3.0,"l":"粉蛆"},
+  {"i":"nat.jingri","c":"nationalist_slur","t":"harassment","k":"substring","p":"精日","w":3.0,"l":"粉蛆"},
+  {"i":"nat.dailudang","c":"nationalist_slur","t":"harassment","k":"substring","p":"带路党","w":3.0,"l":"粉蛆"},
+  {"i":"nat.erguizi","c":"nationalist_slur","t":"harassment","k":"substring","p":"二鬼子","w":3.5,"l":"粉蛆"},
+  {"i":"nat.shuangbiaogou","c":"nationalist_slur","t":"harassment","k":"substring","p":"双标狗","w":3.0,"l":"粉蛆"},
+  {"i":"nat.meifen","c":"nationalist_slur","t":"harassment","k":"substring","p":"美分","w":2.5,"l":"粉蛆"},
+  {"i":"nat.guizu","c":"nationalist_slur","t":"harassment","k":"substring","p":"跪族","w":2.0,"l":"粉蛆"},
+  {"i":"nat.1450","c":"nationalist_slur","t":"harassment","k":"regex","p":"1450(?!\\s*元)","w":3.0,"l":"粉蛆"},
+  {"i":"op.laobaokua","c":"opinion","t":"opinion","k":"substring","p":"劳保跨","w":3.0,"l":"劳保"},
+  {"i":"op.fankua","c":"opinion","t":"opinion","k":"substring","p":"反跨","w":2.0,"l":"劳保"},
+  {"i":"op.gendercritical","c":"opinion","t":"opinion","k":"substring","p":"gender critical","w":2.0,"l":"劳保"},
+  {"i":"op.terf","c":"opinion","t":"opinion","k":"word","p":"terf","w":1.0,"l":"劳保"},
+];
+const LEX_LABELS = ["顺蛆","劳保","自恨","粉蛆","仇恨"];
+const LEX_CATEGORIES = {"transphobia":"反跨侮辱","slur":"侮辱词","threat":"威胁","spam":"引流/垃圾","dogpile":"围攻","nationalism":"极端民族主义","nationalist_slur":"反华扣帽","opinion":"立场用语","custom":"自定义"};
+const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"dogwhistle":2.0,"dogwhistle_aggressive":5.5,"aggression_gate":1.5,"opinion":0.7};
+// ==MAGGOT-LEXICON-END==
+
   // 版本号直接读油猴的 @version，免得面板上写的和实际装的对不上
   const SCRIPT_VERSION =
-    (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '1.0.0';
+    (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '1.1.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -364,10 +455,9 @@
       // 命中就跳过，不再读 innerText（那是整轮里最贵的一步）
       const status = statusOf(node);
       if (status.id && seen.has(status.id)) {
-        // 收过了，但还没上过标签的话顺手补一次打分
-        if (!scoreCache.has(status.id) && !pendingScore.has(status.id)) {
-          queueScore(node, status.id, textOf(node).trim());
-        }
+        // 收过了也要补一次装饰：X 滚动时节点会被复用，标签会被冲掉
+        if (scoreCache.has(status.id)) decorate(node, scoreCache.get(status.id));
+        else queueScore(node, status.id, textOf(node).trim());
         continue;
       }
       const item = extract(node, me, status);
@@ -532,6 +622,7 @@
   function decorate(article, r) {
     if (!article || !r || r.score <= 0) return;
     if (article.querySelector(".maggot-badge")) return;
+    ensureStyle();
     const time = article.querySelector("time");
     if (!time) return;
     const anchor = time.closest("a") || time;
@@ -542,39 +633,235 @@
     applyMask(article, r);
   }
 
-  async function flushScore() {
-    if (!pendingScore.size) return;
-    ensureStyle();
-    const batch = Array.from(pendingScore.entries()).slice(0, 80);
-    batch.forEach(([key]) => pendingScore.delete(key));
-    const items = batch.map(([key, text]) => ({ key, text }));
-    try {
-      const res = await bridge("/api/score", {
-        method: "POST",
-        data: JSON.stringify({ items }),
-      });
-      if (res.status !== 200 || !res.data || !res.data.ok) return;
-      const results = res.data.results || {};
-      Object.keys(results).forEach((key) => {
-        scoreCache.set(key, results[key]);
-        decorate(articleByKey.get(key), results[key]);
-      });
-      updatePanel();
-    } catch (e) {
-      // 软件没开：下一轮扫描会重新排队
-    }
+  // ———————— 本地判定引擎（脱机，不依赖本机软件）————————
+  // 词表在文件顶部的 LEXICON 块里（由 tools/gen_js_lexicon.py 从 Python 侧生成）。
+  // 这里把 classify.py / mask.py 的算法照搬了一份，保证页面上的分数和软件里一致。
+  const ZW_RE = /[\u200b-\u200f\u2060\ufeff]/g;
+  const SQUEEZE_RE = /[\s\u200b-\u200f\u2060\ufeff.,:;!?，。、：；！？*\-_·~`'"“”‘’|/\\()[\]{}<>]+/g;
+  const RE_ESC = /[.*+?^${}()|[\]\\]/g;
+
+  function escRe(text) {
+    return String(text).replace(RE_ESC, "\\$&");
   }
 
-  function queueScore(article, key, text) {
-    if (!key || !text || scoreCache.has(key)) {
-      if (scoreCache.has(key)) decorate(article, scoreCache.get(key));
-      return;
+  function normText(text) {
+    return String(text || "").normalize("NFKC").toLowerCase().replace(ZW_RE, "");
+  }
+
+  function squeezeText(text) {
+    return text.replace(SQUEEZE_RE, "");
+  }
+
+  // 中文词允许中间夹分隔符：跨 畜 / 跨.畜 / 跨*畜
+  function looseSource(pattern) {
+    const chars = Array.from(pattern).filter((c) => !/\s/.test(c));
+    if (chars.length < 2) return null;
+    if (chars.every((c) => c.charCodeAt(0) < 128 && /[0-9a-z]/i.test(c))) return null;
+    return chars.map(escRe).join("[\\s.\\-_*·\\u200b]*");
+  }
+
+  function matchEntry(entry, norm, squeezed) {
+    if (!entry.p) return null;
+    const kind = entry.k;
+    if (kind === "substring") {
+      const needle = entry.p.toLowerCase();
+      return norm.includes(needle) || squeezed.includes(needle) ? entry.p : null;
     }
-    articleByKey.set(key, article);
-    if (pendingScore.has(key)) return;
-    pendingScore.set(key, text.slice(0, 4000));
-    clearTimeout(scoreTimer);
-    scoreTimer = setTimeout(flushScore, 300);
+    let rx;
+    try {
+      rx =
+        kind === "word"
+          ? new RegExp(`(?<![0-9a-z])${escRe(entry.p)}(?![0-9a-z])`, "i")
+          : new RegExp(entry.p, "i");
+    } catch (e) {
+      return null;
+    }
+    const hit = norm.match(rx) || (kind === "regex" ? squeezed.match(rx) : null);
+    return hit ? hit[0] : null;
+  }
+
+  // —— 攻击语气（跟 classify.aggression 同一套词表）——
+  const AG_ADDRESS = ["你", "妳", "你们", "恁"];
+  const AG_STRONG = [
+    "滚", "闭嘴", "爬开", "爬", "别叫", "少叫", "收声", "去死",
+    "恶心", "恶臭", "晦气", "下贱", "变态", "什么东西", "什么货色",
+    "也配", "装什么", "贱", "低能", "臭",
+  ];
+  const AG_CONTEMPT = ["就这", "笑死", "急了", "破防", "装", "收收味", "什么玩意"];
+  const AG_NOUN = ["狗", "蛆", "畜", "÷", "➗"];
+
+  function aggression(text) {
+    let score = 0;
+    const why = [];
+    if (AG_ADDRESS.some((w) => text.includes(w))) {
+      score += 0.8;
+      why.push("指着人说");
+    }
+    const strong = AG_STRONG.filter((w) => text.includes(w));
+    if (strong.length) {
+      score += Math.min(2.5, 1.6 + 0.3 * (strong.length - 1));
+      why.push(`攻击词「${strong[0]}」`);
+    }
+    const contempt = AG_CONTEMPT.filter((w) => text.includes(w));
+    if (contempt.length) {
+      score += 1.0;
+      why.push(`轻蔑「${contempt[0]}」`);
+    }
+    for (const whistle of ["跨出", "跨区"]) {
+      if (AG_NOUN.some((n) => text.includes(whistle + n))) {
+        score += 1.5;
+        why.push(`「${whistle}」当名词骂`);
+        break;
+      }
+    }
+    if ((text.match(/？/g) || []).length >= 2 || (text.match(/\?/g) || []).length >= 2 || text.includes("！！")) {
+      score += 0.5;
+      why.push("反问/感叹");
+    }
+    return [score, why];
+  }
+
+  const W = LEX_WEIGHTS;
+
+  function scoreText(text) {
+    const norm = normText(text);
+    const squeezed = squeezeText(norm);
+    const best = {}; // category -> {entry, weight, hit}
+    for (const entry of LEXICON) {
+      const hit = matchEntry(entry, norm, squeezed);
+      if (!hit) continue;
+      let weight = entry.t === "opinion" ? entry.w * W.opinion : entry.w;
+      if (entry.k === "substring" && squeezed.includes(entry.p.toLowerCase()) && !norm.includes(entry.p.toLowerCase())) {
+        weight += 0.5; // 隔字符命中 = 刻意绕词
+      }
+      const current = best[entry.c];
+      if (!current || weight > current.weight) best[entry.c] = { entry, weight, hit };
+    }
+
+    let harassment = 0;
+    let opinion = 0;
+    let locked = false;
+    const labels = [];
+    const categories = new Set();
+
+    for (const key of Object.keys(best)) {
+      const { entry, weight } = best[key];
+      categories.add(entry.c);
+      if (entry.t === "opinion") opinion += weight;
+      else harassment += weight;
+      if (entry.l && !labels.includes(entry.l)) labels.push(entry.l);
+    }
+
+    const values = Object.values(best);
+    const weak = values.filter(
+      (v) => v.entry.w < 2 && ["transphobia", "nationalism", "nationalist_slur"].includes(v.entry.c)
+    );
+    const strong = values.filter((v) => v.entry.t === "harassment" && v.entry.w >= 2);
+
+    if (weak.length && strong.length) {
+      harassment += W.dogwhistle;
+      locked = true;
+    }
+    const [attackScore] = aggression(norm);
+    if (weak.length && attackScore >= W.aggression_gate) {
+      harassment += W.dogwhistle_aggressive;
+      locked = true;
+    }
+    const harassmentCats = values.filter((v) => v.entry.t !== "opinion").length;
+    if (harassmentCats >= 2) harassment += W.multi_category * (harassmentCats - 1);
+
+    const score = Math.round((harassment + opinion) * 100) / 100;
+    const ordered = LEX_LABELS.filter((name) => labels.includes(name)).concat(
+      labels.filter((name) => !LEX_LABELS.includes(name))
+    );
+
+    const bestLex = Math.max(0, ...values.filter((v) => v.entry.t !== "opinion").map((v) => v.entry.w));
+    let suggested = "ignore";
+    if (harassment >= 6.0) suggested = "block";
+    else if (score >= 2.0) suggested = "review";
+    if (locked && suggested === "ignore") suggested = "review";
+
+    return {
+      score,
+      suggested,
+      labels: ordered,
+      locked,
+      level: bestLex >= 4.5 ? "高" : bestLex >= 3.0 ? "中" : "低",
+      masked: maskText(text),
+      source: "local",
+    };
+  }
+
+  // —— 打码（照搬 mask.py：保留首字符，其余变 *）——
+  const MASK_MIN_WEIGHT = 2.0;
+
+  function maskText(text) {
+    if (!text) return text;
+    const found = [];
+    for (const entry of LEXICON) {
+      if (!entry.p || entry.w < MASK_MIN_WEIGHT) continue;
+      const sources = [];
+      if (entry.k === "substring") {
+        sources.push(escRe(entry.p));
+        const loose = looseSource(entry.p);
+        if (loose) sources.push(loose);
+      } else if (entry.k === "word") {
+        sources.push(`(?<![0-9a-z])${escRe(entry.p)}(?![0-9a-z])`);
+      } else {
+        sources.push(entry.p);
+      }
+      for (const source of sources) {
+        let rx;
+        try {
+          rx = new RegExp(source, "gi");
+        } catch (e) {
+          continue;
+        }
+        let m;
+        while ((m = rx.exec(text)) !== null) {
+          if (!m[0].length) {
+            rx.lastIndex += 1;
+            continue;
+          }
+          found.push([m.index, m.index + m[0].length]);
+        }
+      }
+    }
+    if (!found.length) return text;
+    found.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const [start, end] of found) {
+      const last = merged[merged.length - 1];
+      if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+      else merged.push([start, end]);
+    }
+    let out = "";
+    let cursor = 0;
+    for (const [start, end] of merged) {
+      const piece = text.slice(start, end);
+      const keep = piece.length <= 5 ? 1 : 2;
+      out += text.slice(cursor, start) + piece.slice(0, keep) + "*".repeat(piece.length - keep);
+      cursor = end;
+    }
+    return out + text.slice(cursor);
+  }
+
+  // 调试用：控制台里 `__maggotScore('跨畜 就是该 阉了')` 可以直接看判定结果
+  window.__maggotScore = function (text) {
+    return scoreText(text);
+  };
+
+  function queueScore(article, key, text) {    if (!key || !text) return;
+    let r = scoreCache.get(key);
+    if (!r) {
+      try {
+        r = scoreText(text);
+      } catch (e) {
+        return;
+      }
+      scoreCache.set(key, r);
+    }
+    decorate(article, r);
   }
 
   // ———————— 上报 ————————
