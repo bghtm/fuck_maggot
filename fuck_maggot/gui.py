@@ -1182,6 +1182,41 @@ MOCK_PAGE = r"""<!doctype html>
     <div class="av"></div>
     <div class="main">
       <div class="head">
+        <a href="/quoter" data-testid="User-Name"><span class="name">转推的人</span><span class="handle">@quoter</span></a>
+        <span class="dot">·</span>
+        <a href="/quoter/status/1900000000000000004"><time datetime="2026-12-01T00:30:00Z">5小时</time></a>
+      </div>
+      <div data-testid="tweetText">这种人就是要骂</div>
+      <article data-testid="tweet" class="quoted">
+        <div class="av"></div>
+        <div class="main">
+          <div class="head">
+            <a href="/quoted" data-testid="User-Name"><span class="name">被引用的</span><span class="handle">@quoted</span></a>
+            <span class="dot">·</span>
+            <a href="/quoted/status/1900000000000000005"><time datetime="2026-11-30T23:00:00Z">6小时</time></a>
+          </div>
+          <div data-testid="tweetText">跨出你这种恶心东西，滚</div>
+        </div>
+      </article>
+    </div>
+  </article>
+
+  <article data-testid="tweet">
+    <div class="av"></div>
+    <div class="main">
+      <div class="head">
+        <a href="/replier" data-testid="User-Name"><span class="name">回复的人</span><span class="handle">@replier</span></a>
+        <span class="dot">·</span>
+        <a href="/replier/status/1900000000000000006"><time datetime="2026-12-01T00:10:00Z">7小时</time></a>
+      </div>
+      <div data-testid="tweetText">黑客跨畜我怕了</div>
+    </div>
+  </article>
+
+  <article data-testid="tweet">
+    <div class="av"></div>
+    <div class="main">
+      <div class="head">
         <a href="/nice" data-testid="User-Name"><span class="name">好人</span><span class="handle">@nice</span></a>
         <span class="dot">·</span>
         <a href="/nice/status/1900000000000000003"><time datetime="2026-12-01T01:00:00Z">4小时</time></a>

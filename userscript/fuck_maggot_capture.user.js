@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         蛆除打辱 · 采集器（自动上报）
 // @namespace    fuck_maggot
-// @version      1.1.0
+// @version      1.2.0
 // @description  只读页面，把通知/回复自动送到本地软件。不发任何写请求，不碰 cookie。
 // @author       you
 // @match        https://x.com/*
@@ -128,7 +128,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   // 版本号直接读油猴的 @version，免得面板上写的和实际装的对不上
   const SCRIPT_VERSION =
-    (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '1.1.0';
+    (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '1.2.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -278,33 +278,43 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   // ———————— 从 DOM 抽取 ————————
-  function textOf(node) {
-    const texts = Array.from(node.querySelectorAll('[data-testid="tweetText"]'));
-    if (!texts.length) return '';
-    // 通知卡片里常把「你的原帖」嵌在下面，卡片里于是有 2 个 tweetText。
-    // 只取「作者的 User-Name 之后、下一个 User-Name 之前」那一段，
-    // 否则回复只有图片时，会把你的原帖正文当成对方说的话。
-    const names = Array.from(node.querySelectorAll('[data-testid="User-Name"]'));
-    const next = names.length > 1 ? names[1] : null;
-    for (const el of texts) {
-      if (next && next.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) {
-        continue; // 这段在第二个人名之后 = 引用/父帖，不是本条作者写的
-      }
-      return el.innerText || el.textContent || '';
+  // —— 取「属于这张卡片自己」的节点 ——
+  // X 的引用推文是**嵌套在同一个 <article> 里的另一个 <article>**。
+  // 直接 querySelector 会先命中引用块里的节点，于是标签被贴到引用的那条上。
+  // 这里把「最近的 article 祖先不是自己」的节点全部跳过。
+  function ownQuery(root, selector) {
+    if (!root) return null;
+    const all = root.querySelectorAll(selector);
+    for (const el of all) {
+      const owner = el.closest('article');
+      if (owner === root) return el;
     }
-    return '';
+    return null;
+  }
+
+  function ownQueryAll(root, selector) {
+    if (!root) return [];
+    return Array.from(root.querySelectorAll(selector)).filter(
+      (el) => el.closest('article') === root
+    );
+  }
+
+  function textOf(node) {
+    const texts = ownQueryAll(node, '[data-testid="tweetText"]');
+    if (!texts.length) return '';
+    return texts[0].innerText || texts[0].textContent || '';
   }
 
   // 头像：X 的头像都是 pbs.twimg.com/profile_images/...，把 _normal 换成 400x400 更清楚
   function avatarOf(node) {
-    const img = node.querySelector('img[src*="profile_images"]');
+    const img = ownQuery(node, 'img[src*="profile_images"]');
     if (!img) return '';
     const src = img.getAttribute('src') || '';
     return src.replace(/_(normal|bigger|mini|200x200)(\.\w+)$/, '_400x400$2');
   }
 
   function authorOf(node) {
-    const nameBox = node.querySelector('[data-testid="User-Name"]');
+    const nameBox = ownQuery(node, '[data-testid="User-Name"]');
     const scope = nameBox || node;
     for (const a of scope.querySelectorAll('a[href^="/"]')) {
       const href = a.getAttribute('href') || '';
@@ -320,8 +330,17 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     return { screen_name: '', name: '' };
   }
 
+  function ownTime(node) {
+    return ownQuery(node, 'time[datetime]');
+  }
+
   function statusOf(node) {
-    const link = node.querySelector('a[href*="/status/"]');
+    // 优先用「时间戳那个链接」——它永远指向这条推文自己。
+    // 用 querySelector 找第一个 /status/ 链接，在引用推文/回复卡片上会指到别人。
+    const time = ownTime(node);
+    let link = time && time.closest('a') ? time.closest('a') : null;
+    if (!link) link = ownQuery(node, 'a[href*="/status/"]');
+    if (!link) link = ownQueryAll(node, 'a[href*="/status/"]')[0] || null;
     if (!link) return { id: '', url: '', handle: '' };
     const href = link.getAttribute('href') || '';
     const m = href.match(/\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/);
@@ -331,13 +350,13 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   function timeOf(node) {
-    const t = node.querySelector('time[datetime]');
+    const t = ownTime(node);
     return t ? t.getAttribute('datetime') || '' : '';
   }
 
   // 卡片上方那行灰字：「xxx 回复了你」「xxx 赞了你的帖子」…
   function contextOf(node) {
-    const el = node.querySelector('[data-testid="socialContext"]');
+    const el = ownQuery(node, '[data-testid="socialContext"]');
     return el ? el.innerText || el.textContent || '' : '';
   }
 
@@ -549,14 +568,21 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   let scoreTimer = null;
   let badged = 0;
 
+  // 颜色照抄软件界面（gui.py 里的 .badge / .lbl-*），一眼能对上
   const BADGE_STYLE = `
     .maggot-badge{display:inline-flex;align-items:center;gap:4px;margin-left:8px;
-      padding:1px 7px;border-radius:99px;font:600 11px/1.6 system-ui,sans-serif;
-      border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);
-      color:#c9d1d9;cursor:default;vertical-align:middle;white-space:nowrap}
-    .maggot-badge.s-block{border-color:rgba(229,72,77,.75);background:rgba(229,72,77,.16);color:#ff9a9d}
-    .maggot-badge.s-review{border-color:rgba(245,165,36,.7);background:rgba(245,165,36,.14);color:#ffc466}
-    .maggot-badge .m-lbl{padding:0 4px;border-radius:99px;background:rgba(255,255,255,.12);font-weight:500}
+      font:600 11px/1.55 system-ui,"Segoe UI",sans-serif;vertical-align:middle;white-space:nowrap}
+    .maggot-badge .m-score{color:#e6e8eb;font-weight:700;font-variant-numeric:tabular-nums}
+    .maggot-badge .m-chip{padding:0 7px;border-radius:999px;font-weight:500}
+    .maggot-badge .m-block{background:rgba(229,72,77,.16);color:#ff8f92}
+    .maggot-badge .m-review{background:rgba(245,165,36,.16);color:#ffc466}
+    .maggot-badge .m-safe{background:rgba(59,165,93,.16);color:#7ee2a1}
+    .maggot-badge .m-locked{background:rgba(255,212,121,.16);color:#ffd479}
+    .maggot-badge .m-shun{background:rgba(255,140,90,.10);color:#ff9d6e}
+    .maggot-badge .m-laobao{background:rgba(59,130,246,.10);color:#93c0ff}
+    .maggot-badge .m-zihen{background:rgba(160,110,240,.10);color:#c9a6ff}
+    .maggot-badge .m-fen{background:rgba(245,165,36,.10);color:#ffc466}
+    .maggot-badge .m-chou{background:rgba(229,72,77,.10);color:#ff9ea1}
     .maggot-mask-row{display:flex;gap:8px;margin:6px 0 0}
     .maggot-mask-btn{font:11px/1.6 system-ui,sans-serif;padding:1px 8px;border-radius:99px;
       border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);
@@ -572,25 +598,56 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     (document.head || document.documentElement).appendChild(style);
   }
 
+  // 标签 → 颜色类名（跟软件里的 LABEL_KEYS 一致）
+  const LABEL_CLASS = {
+    顺蛆: "m-shun",
+    劳保: "m-laobao",
+    自恨: "m-zihen",
+    粉蛆: "m-fen",
+    仇恨: "m-chou",
+  };
+
+  function chip(text, className) {
+    const span = document.createElement("span");
+    span.className = "m-chip " + className;
+    span.textContent = text;
+    return span;
+  }
+
   function badgeFor(r) {
     const el = document.createElement("span");
-    el.className =
-      "maggot-badge " + (r.suggested === "block" ? "s-block" : r.suggested === "review" ? "s-review" : "");
-    el.title = `蛆虫扫地机：${r.score} 分${r.locked ? "（不可忽略）" : ""}`;
-    el.textContent = r.score.toFixed(1);
+    el.className = "maggot-badge";
+
+    if (!r || r.score <= 0) {
+      el.appendChild(chip("安全", "m-safe"));
+      el.title = "蛆虫扫地机：没有命中任何敏感词";
+      return el;
+    }
+
+    const score = document.createElement("span");
+    score.className = "m-score";
+    score.textContent = r.score.toFixed(1);
+    el.appendChild(score);
+
+    if (r.suggested === "block") el.appendChild(chip("建议拉黑", "m-block"));
+    else if (r.suggested === "review") el.appendChild(chip("待复核", "m-review"));
+
     (r.labels || []).forEach((label) => {
-      const tag = document.createElement("span");
-      tag.className = "m-lbl";
-      tag.textContent = label;
-      el.appendChild(tag);
+      el.appendChild(chip(label, LABEL_CLASS[label] || "m-laobao"));
     });
+
+    if (r.locked) el.appendChild(chip("不可忽略", "m-locked"));
+
+    el.title = `蛆虫扫地机：${r.score} 分${r.locked ? "（不可忽略）" : ""}`;
     return el;
   }
 
   function applyMask(article, r) {
-    const textEl = article.querySelector('[data-testid="tweetText"]');
-    if (!textEl || !r.masked) return;
+    if (!r || !r.masked) return;
+    const textEl = ownQuery(article, '[data-testid="tweetText"]');
+    if (!textEl) return;
     if (textEl.dataset.maggotMasked === "1") return;
+    if (r.masked === (textEl.textContent || "").trim()) return; // 没变化就别动 DOM
     const original = textEl.innerHTML;
     textEl.dataset.maggotOriginal = original;
     textEl.dataset.maggotMasked = "1";
@@ -616,20 +673,21 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       }
     });
     row.appendChild(btn);
-    textEl.parentElement.appendChild(row);
+    (textEl.parentElement || textEl).appendChild(row);
   }
 
   function decorate(article, r) {
-    if (!article || !r || r.score <= 0) return;
-    if (article.querySelector(".maggot-badge")) return;
+    if (!article || !r) return;
     ensureStyle();
-    const time = article.querySelector("time");
+    // 只认这张卡片自己的时间戳：引用推文里的 <time> 属于里面那个 <article>
+    const time = ownTime(article);
     if (!time) return;
+    if (ownQuery(article, ".maggot-badge")) return;
     const anchor = time.closest("a") || time;
     const holder = anchor.parentElement || time.parentElement;
     if (!holder) return;
     holder.appendChild(badgeFor(r));
-    badged += 1;
+    if (r.score > 0) badged += 1;
     applyMask(article, r);
   }
 
@@ -781,25 +839,33 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     else if (score >= 2.0) suggested = "review";
     if (locked && suggested === "ignore") suggested = "review";
 
+    // 被判成有问题的那条，连带把弱黑话（跨区/跨出）也打掉
+    const flagged = suggested !== "ignore";
+    const masked = maskText(text, flagged ? MASK_MIN_WEIGHT_FLAGGED : MASK_MIN_WEIGHT);
+
     return {
       score,
       suggested,
       labels: ordered,
       locked,
       level: bestLex >= 4.5 ? "高" : bestLex >= 3.0 ? "中" : "低",
-      masked: maskText(text),
+      masked,
       source: "local",
     };
   }
 
   // —— 打码（照搬 mask.py：保留首字符，其余变 *）——
+  // 弱黑话（跨区/跨出，权重 1.x）平时不打码，免得把「跨出舒适区」打成星号；
+  // 但只要这条被判成有问题（分数 ≥ 2），就连带打掉——用户明确要求「跨出也屏蔽」。
   const MASK_MIN_WEIGHT = 2.0;
+  const MASK_MIN_WEIGHT_FLAGGED = 1.0;
 
-  function maskText(text) {
+  function maskText(text, minWeight) {
     if (!text) return text;
+    const floor = typeof minWeight === "number" ? minWeight : MASK_MIN_WEIGHT;
     const found = [];
     for (const entry of LEXICON) {
-      if (!entry.p || entry.w < MASK_MIN_WEIGHT) continue;
+      if (!entry.p || entry.w < floor) continue;
       const sources = [];
       if (entry.k === "substring") {
         sources.push(escRe(entry.p));
