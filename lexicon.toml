@@ -163,7 +163,7 @@ category = "transphobia"
 tier = "harassment"
 kind = "substring"
 pattern = "跨区"
-weight = 1.5
+weight = 4.5
 note = "歧义大：跨区通勤/跨区作业。低权重，只当旁证"
 
 [[entry]]
@@ -172,7 +172,7 @@ category = "transphobia"
 tier = "harassment"
 kind = "substring"
 pattern = "跨出"
-weight = 1.0
+weight = 4.5
 note = "歧义很大：跨出一步/跨出舒适区。只当旁证"
 
 # —— 侮辱词（slur）——

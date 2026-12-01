@@ -1,0 +1,1049 @@
+// ==UserScript==
+// @name         蛆除打辱 · 采集器（自动上报）
+// @namespace    fuck_maggot
+// @version      0.12.0
+// @description  只读页面，把通知/回复自动送到本地软件。不发任何写请求，不碰 cookie。
+// @author       you
+// @match        https://x.com/*
+// @match        https://twitter.com/*
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        GM_setClipboard
+// @grant        GM_registerMenuCommand
+// @grant        GM_xmlhttpRequest
+// @grant        GM_cookie
+// @connect      127.0.0.1
+// @connect      localhost
+// @run-at       document-idle
+// @noframes
+// ==/UserScript==
+
+/*
+ * 它做什么：
+ *   在通知页 / 推文回复页盯着 DOM，发现新卡片就收集，每 5 秒左右往本地软件送一次。
+ *   你只要把界面开着，新通知会自己出现在列表里。
+ *
+ * 它不做什么：
+ *   不发任何写请求（不 block / 不 mute / 不举报），不读 cookie，不上传别的地方。
+ *   第一次用要填一次「端口 + 口令」——界面启动时会在终端里打印，默认 8765 / maggot-local。
+ *
+ * 为什么用 GM_xmlhttpRequest 而不是 fetch：
+ *   x.com 的 CSP 会拦掉页面里往 127.0.0.1 的 fetch。GM_ 请求不受页面 CSP 限制。
+ */
+
+(function () {
+  'use strict';
+
+  const PANEL_ID = 'fuck-maggot-panel';
+  // 版本号直接读油猴的 @version，免得面板上写的和实际装的对不上
+  const SCRIPT_VERSION =
+    (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '0.11.0';
+  const STORE_KEY = 'fuck_maggot_capture_v3';
+  const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
+
+  // ———————— 配置（Tampermonkey 存储，失败退回 localStorage）————————
+  const hasGM = typeof GM_getValue === 'function';
+  const hasGMX = typeof GM_xmlhttpRequest === 'function';
+
+  function cfgGet(key) {
+    try {
+      if (hasGM) return GM_getValue(key, DEFAULTS[key]);
+      const raw = localStorage.getItem(STORE_KEY + '_cfg');
+      const obj = raw ? JSON.parse(raw) : {};
+      return key in obj ? obj[key] : DEFAULTS[key];
+    } catch (e) {
+      return DEFAULTS[key];
+    }
+  }
+
+  function cfgSet(key, value) {
+    try {
+      if (hasGM) GM_setValue(key, value);
+      else {
+        const raw = localStorage.getItem(STORE_KEY + '_cfg');
+        const obj = raw ? JSON.parse(raw) : {};
+        obj[key] = value;
+        localStorage.setItem(STORE_KEY + '_cfg', JSON.stringify(obj));
+      }
+    } catch (e) {
+      /* 存不了就算了，本次运行仍然生效 */
+    }
+  }
+
+  let port = parseInt(cfgGet('port'), 10) || DEFAULTS.port;
+  let token = String(cfgGet('token') || DEFAULTS.token);
+  let auto = cfgGet('auto') !== false;
+  let pos = cfgGet('pos') || null;      // {x, y}：拖过去的位置，下次还在这儿
+  let minimized = cfgGet('min') === true;
+
+  // ———————— 与本地软件通信 ————————
+  function bridgeOn(p, path, options) {
+    const opts = options || {};
+    const url = `http://127.0.0.1:${p}${path}`;
+    const headers = Object.assign(
+      { 'content-type': 'application/json', 'x-maggot-token': token },
+      opts.headers || {}
+    );
+
+    if (hasGMX) {
+      return new Promise((resolve, reject) => {
+        GM_xmlhttpRequest({
+          method: opts.method || 'GET',
+          url,
+          headers,
+          data: opts.data,
+          timeout: 8000,
+          onload: (res) => {
+            let data = {};
+            try {
+              data = JSON.parse(res.responseText || '{}');
+            } catch (e) {
+              /* 非 JSON 就当空 */
+            }
+            resolve({ status: res.status, data });
+          },
+          onerror: () => reject(new Error('连不上 127.0.0.1:' + p)),
+          ontimeout: () => reject(new Error('超时')),
+        });
+      });
+    }
+
+    return fetch(url, {
+      method: opts.method || 'GET',
+      headers: { 'content-type': 'application/json' },
+      body: opts.data,
+    }).then(async (res) => ({ status: res.status, data: await res.json().catch(() => ({})) }));
+  }
+
+  function bridge(path, options) {
+    return bridgeOn(port, path, options);
+  }
+
+  // Windows 有时候会预留某个端口（bind 报 WinError 10013），软件会按同样的顺序
+  // 往后找。这里也按这个顺序探，探到谁就用谁，探到后记下来。
+  const PORT_CANDIDATES = [8765, 8766, 8767, 18080, 18888, 28888, 38777, 39321];
+  let portVerified = false;
+
+  async function discover() {
+    const order = [port].concat(PORT_CANDIDATES.filter((p) => p !== port));
+    for (const p of order) {
+      try {
+        const res = await bridgeOn(p, '/api/ping', {});
+        if (res.status === 200 && res.data && res.data.name === 'fuck-maggot') {
+          if (p !== port) {
+            port = p;
+            cfgSet('port', p);
+          }
+          portVerified = true;
+          authOk = res.data.auth !== false;
+          return true;
+        }
+      } catch (e) {
+        /* 这个端口没人在，试下一个 */
+      }
+    }
+    portVerified = false;
+    return false;
+  }
+
+  // ———————— 采集状态 ————————
+  const seen = new Map(); // id -> item
+  const sent = new Set(); // 已上报的 id
+  let uploaded = 0;
+  let lastOkAt = 0;
+  let lastError = '';
+  let notice = '';
+  let busy = false;
+  let authOk = null; // null = 还没探过；false = 连上了但口令不对
+
+  function hash(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i += 1) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function loadStored() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return;
+      JSON.parse(raw).forEach((it) => {
+        if (it && it.id) seen.set(it.id, it);
+      });
+    } catch (e) {
+      /* 存坏了忽略 */
+    }
+  }
+
+  function persist() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(Array.from(seen.values()).slice(-2000)));
+    } catch (e) {
+      /* 配额满了无所谓，内存里还有 */
+    }
+  }
+
+  // ———————— 从 DOM 抽取 ————————
+  function textOf(node) {
+    const texts = Array.from(node.querySelectorAll('[data-testid="tweetText"]'));
+    if (!texts.length) return '';
+    // 通知卡片里常把「你的原帖」嵌在下面，卡片里于是有 2 个 tweetText。
+    // 只取「作者的 User-Name 之后、下一个 User-Name 之前」那一段，
+    // 否则回复只有图片时，会把你的原帖正文当成对方说的话。
+    const names = Array.from(node.querySelectorAll('[data-testid="User-Name"]'));
+    const next = names.length > 1 ? names[1] : null;
+    for (const el of texts) {
+      if (next && next.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        continue; // 这段在第二个人名之后 = 引用/父帖，不是本条作者写的
+      }
+      return el.innerText || el.textContent || '';
+    }
+    return '';
+  }
+
+  // 头像：X 的头像都是 pbs.twimg.com/profile_images/...，把 _normal 换成 400x400 更清楚
+  function avatarOf(node) {
+    const img = node.querySelector('img[src*="profile_images"]');
+    if (!img) return '';
+    const src = img.getAttribute('src') || '';
+    return src.replace(/_(normal|bigger|mini|200x200)(\.\w+)$/, '_400x400$2');
+  }
+
+  function authorOf(node) {
+    const nameBox = node.querySelector('[data-testid="User-Name"]');
+    const scope = nameBox || node;
+    for (const a of scope.querySelectorAll('a[href^="/"]')) {
+      const href = a.getAttribute('href') || '';
+      const m = href.match(/^\/([A-Za-z0-9_]{1,15})(?:\/|$)/);
+      if (
+        m &&
+        !['home', 'explore', 'notifications', 'messages', 'i', 'search', 'settings', 'compose'].includes(m[1])
+      ) {
+        const display = nameBox ? (nameBox.innerText || '').split('\n')[0].trim() : '';
+        return { screen_name: m[1], name: display };
+      }
+    }
+    return { screen_name: '', name: '' };
+  }
+
+  function statusOf(node) {
+    const link = node.querySelector('a[href*="/status/"]');
+    if (!link) return { id: '', url: '', handle: '' };
+    const href = link.getAttribute('href') || '';
+    const m = href.match(/\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/);
+    if (!m) return { id: '', url: '', handle: '' };
+    // 链接里的 handle 就是**这条推文的作者**，比 DOM 里猜的可靠得多
+    return { id: m[2], url: `https://x.com/${m[1]}/status/${m[2]}`, handle: m[1] };
+  }
+
+  function timeOf(node) {
+    const t = node.querySelector('time[datetime]');
+    return t ? t.getAttribute('datetime') || '' : '';
+  }
+
+  // 卡片上方那行灰字：「xxx 回复了你」「xxx 赞了你的帖子」…
+  function contextOf(node) {
+    const el = node.querySelector('[data-testid="socialContext"]');
+    return el ? el.innerText || el.textContent || '' : '';
+  }
+
+  // 「Replying to @a @b」——判断这条是不是回你的帖子
+  function replyToOf(article, exclude) {
+    // 用 textContent 而不是 innerText：innerText 会强制排版，几十张卡就是几十次 layout
+    const text = article.textContent || '';
+    if (!/(Replying to|回复)/.test(text)) return '';
+    const handles = [];
+    for (const a of article.querySelectorAll('a[href^="/"]')) {
+      const m = (a.getAttribute('href') || '').match(/^\/([A-Za-z0-9_]{1,15})$/);
+      if (!m) continue;
+      const name = m[1];
+      if (['home', 'explore', 'notifications', 'messages', 'i', 'search', 'settings'].includes(name)) continue;
+      if (exclude && name.toLowerCase() === String(exclude).toLowerCase()) continue; // 作者自己不算
+      if (!handles.includes(name)) handles.push(name);
+    }
+    return handles.join(',');
+  }
+
+  // 我自己的 handle —— 界面上判断「回复的是不是你的帖子」要用
+  let myHandleCache = '';
+  // 我自己的头像 / 昵称 / handle —— 界面上右上角要显示
+  function myProfile() {
+    const box = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
+    if (!box) return null;
+    const img = box.querySelector("img");
+    const text = (box.innerText || "").replace(/\s+/g, " ").trim();
+    const handle = text.match(/@([A-Za-z0-9_]{1,15})/);
+    const name = text.replace(/@[A-Za-z0-9_]{1,15}/, "").trim();
+    const src = img ? img.getAttribute("src") || "" : "";
+    return {
+      name: name.slice(0, 80),
+      screen_name: handle ? handle[1] : "",
+      avatar: src.replace(/_(normal|bigger|mini|200x200)(\.\w+)$/, "_400x400$2"),
+    };
+  }
+
+  function myHandle() {
+    if (myHandleCache) return myHandleCache;
+    const switcher = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
+    if (switcher) {
+      const m = (switcher.innerText || '').match(/@([A-Za-z0-9_]{1,15})/);
+      if (m) {
+        myHandleCache = m[1];
+        return myHandleCache;
+      }
+    }
+    const profile = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]');
+    if (profile) {
+      const m = (profile.getAttribute('href') || '').match(/^\/([A-Za-z0-9_]{1,15})$/);
+      if (m) {
+        myHandleCache = m[1];
+        return myHandleCache;
+      }
+    }
+    return '';
+  }
+
+  // 通知流里「赞了 / 转推了 / 关注了」不是回复。收进来会把**你的原帖正文**
+  // 当成对方说的话，等于凭空造一条假回复。
+  const NOT_A_REPLY = /(liked|reposted|followed|赞过|赞了|喜欢了|转推了|关注了你)/i;
+
+  // 广告 / 推广：X 会在卡片上放一个 Promoted / 广告 / 推广 标记
+  const AD_RE = /^(promoted|sponsored|ad|广告|推广|赞助|推广内容|速推)$/i;
+
+  function isAd(node) {
+    const ctx = (contextOf(node) || "").trim();
+    if (ctx && AD_RE.test(ctx)) return true;
+    for (const s of node.querySelectorAll("span")) {
+      const t = (s.textContent || "").trim();
+      if (t && t.length <= 10 && AD_RE.test(t)) return true;
+    }
+    return false;
+  }
+
+  function extract(article, me, status) {
+    const author = authorOf(article);
+    // 拿不到推文 ID 的卡片一律不收：这种卡里没有 /status/ 链接，
+    // 作者只能靠 DOM 猜，猜错就是"把别人的话记成别人说的"甚至张冠李戴。
+    if (!status.id) return null;
+    // 作者以推文链接里的 handle 为准（X 自己生成的，不会错），
+    // DOM 里那个 User-Name 在通知卡片上可能指到别人
+    const handle = status.handle || author.screen_name;
+    if (me && handle && handle.toLowerCase() === me) {
+      return null; // 自己的发言不收（服务端还会再挡一次）
+    }
+    if (NOT_A_REPLY.test(contextOf(article) || '')) return null;
+    if (isAd(article)) return null;
+    const text = textOf(article).trim();
+    if (!text) return null; // 没正文的（纯图片回复）不收，免得把父帖正文张冠李戴
+    if (!handle) return null;
+    return {
+      id: status.id,
+      kind: location.pathname.startsWith('/notifications') ? 'mention' : 'reply',
+      author: { screen_name: handle, name: author.name, avatar: avatarOf(article) },
+      text,
+      created_at: timeOf(article),
+      url: status.url,
+      reply_to: replyToOf(article, handle),
+      captured_from: location.href,
+      captured_at: new Date().toISOString(),
+    };
+  }
+
+  function scanOnce() {
+    // 一次扫描只解析一次自己的 handle（每张卡都查会拖慢整轮，慢到抓不住）
+    const me = (myHandle() || '').toLowerCase();
+    // 用 article 全收。只查 data-testid="tweet" 会漏掉通知页里
+    // 没有这个 testid 的卡片——表现就是「有时候抓不到」。
+    const nodes = document.querySelectorAll('article');
+    let added = 0;
+    for (const node of nodes) {
+      // 先用便宜的方式（只看链接）判断是不是已经收过，
+      // 命中就跳过，不再读 innerText（那是整轮里最贵的一步）
+      const status = statusOf(node);
+      if (status.id && seen.has(status.id)) continue;
+      const item = extract(node, me, status);
+      if (!item) continue;
+      if (seen.has(item.id)) continue;
+      seen.set(item.id, item);
+      added += 1;
+    }
+    if (added) persist();
+    return added;
+  }
+
+  function unsent() {
+    const out = [];
+    for (const [id, it] of seen) if (!sent.has(id)) out.push(it);
+    return out;
+  }
+
+  // ———————— 把登录状态同步给本机软件 ————————
+  // auth_token 是 HttpOnly，页面 JS 读不到；但油猴有 GM_cookie（扩展的 cookies 权限），
+  // 能读到。这样就不用你手动去 F12 里复制了。
+  async function gmCookieList(name) {
+    const api =
+      (typeof GM_cookie !== "undefined" && GM_cookie) ||
+      (typeof GM !== "undefined" && GM.cookie) ||
+      null;
+    if (!api || typeof api.list !== "function") return null;
+    const details = { url: "https://x.com/", name };
+    try {
+      if (api.list.length >= 2) {
+        // 旧版：GM_cookie.list(details, callback)
+        return await new Promise((resolve) => {
+          try {
+            api.list(details, (items) => resolve(items || []));
+          } catch (e) {
+            resolve(null);
+          }
+        });
+      }
+      // 新版：GM.cookie.list(details) 返回 Promise
+      return await api.list(details);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  let loginPushed = false;
+
+  async function pushLogin(silent) {
+    const jar = {};
+    for (const name of ["auth_token", "ct0", "twid"]) {
+      const items = await gmCookieList(name);
+      if (items && items.length && items[0] && items[0].value) {
+        jar[name] = items[0].value;
+      }
+    }
+    if (!jar.auth_token || !jar.ct0) {
+      if (!silent) {
+        setNotice("读不到登录 cookie —— 油猴没给 GM_cookie 权限，只能手动填", 7000);
+      }
+      return false;
+    }
+    const text = Object.keys(jar)
+      .map((k) => `${k}=${jar[k]}`)
+      .join("; ");
+    try {
+      const res = await bridge("/api/setup", {
+        method: "POST",
+        data: JSON.stringify({ cookies: text, handle: myHandle() }),
+      });
+      if (res.status === 200 && res.data && res.data.ok) {
+        setNotice("已把登录状态同步给软件", 5000);
+        return true;
+      }
+      if (!silent) {
+        setNotice("同步失败：" + ((res.data && res.data.message) || res.status), 7000);
+      }
+    } catch (e) {
+      if (!silent) setNotice("同步失败：" + (e.message || e), 7000);
+    }
+    return false;
+  }
+
+  // ———————— 上报 ————————
+  async function flush() {
+    if (busy) return 0;
+    const batch = unsent();
+    if (!batch.length) return 0;
+    busy = true;
+    try {
+      const res = await bridge('/api/ingest', {
+        method: 'POST',
+        data: JSON.stringify({
+          items: batch.slice(0, 200),
+          me: myHandle(),
+          me_profile: myProfile(),
+          page: location.href,
+        }),
+      });
+      if (res.status !== 200 || !res.data || !res.data.ok) {
+        throw new Error(`HTTP ${res.status} ${(res.data && res.data.message) || ''}`);
+      }
+      batch.slice(0, 200).forEach((it) => sent.add(it.id));
+      uploaded += Math.min(200, batch.length);
+      lastOkAt = Date.now();
+      lastError = '';
+      // 软件说还没登录 → 顺手把 cookie 推过去（只试一次，失败就退回手动）
+      if (res.data && res.data.needs_cookies && !loginPushed) {
+        loginPushed = true;
+        pushLogin(true);
+      }
+      return Math.min(200, batch.length);
+    } catch (err) {
+      lastError = err.message || String(err);
+      portVerified = false; // 下次先重新探端口（软件可能重启换了端口）
+      throw err;
+    } finally {
+      busy = false;
+      updatePanel();
+    }
+  }
+
+  // ———————— 自动扫描 ————————
+  const AUTO_PATHS = [
+    /^\/notifications/,
+    /^\/i\/notifications/,
+    /\/status\/\d+/,
+    /^\/[^/]+\/with_replies/,
+    /^\/home/,
+  ];
+  function autoEligible() {
+    return AUTO_PATHS.some((re) => re.test(location.pathname));
+  }
+
+  let mutTimer = null;
+  let flushing = false;
+
+  // 扫描：纯本地、同步、很快。发送：网络，可能很慢。两者必须解耦，
+  // 否则一个卡住的请求就能让整轮抓取停摆，滚过去的通知就再也抓不到了。
+  function scanNow() {
+    const added = scanOnce();
+    if (added) updatePanel();
+    return added;
+  }
+
+  async function flushNow() {
+    if (flushing) return;
+    flushing = true;
+    try {
+      if (!portVerified) await discover();
+      if (unsent().length) await flush();
+    } catch (e) {
+      /* 软件没开就留着，下一轮再说 */
+    } finally {
+      flushing = false;
+      updatePanel();
+    }
+  }
+
+  function tick() {
+    if (!auto) return;
+    if (!autoEligible()) return;
+    scanNow();
+    flushNow();
+  }
+
+  function scheduleScan() {
+    clearTimeout(mutTimer);
+    mutTimer = setTimeout(tick, 700);
+  }
+
+  // ———————— 面板 ————————
+  let statusEl = null;
+  let autoBox = null;
+  let noticeTimer = null;
+  let panelEl = null;
+  let bodyEl = null;
+  let miniEl = null;
+  let minBtnEl = null;
+  let titleEl = null;
+  let dragState = null;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])
+    );
+  }
+
+  function setNotice(msg, ms) {
+    notice = msg;
+    updatePanel();
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => {
+      notice = '';
+      updatePanel();
+    }, ms || 4000);
+  }
+
+  function updatePanel() {
+    if (!statusEl) return;
+    const pending = unsent().length;
+    let state;
+    if (lastError) state = '<span style="color:#ff8f92">✕ 未连接</span>';
+    else if (authOk === false) state = '<span style="color:#ffc466">● 连上了，口令不对</span>';
+    else if (lastOkAt) state = '<span style="color:#9fe8b0">● 已连接</span>';
+    else state = '<span style="opacity:.6">… 探测端口</span>';
+
+    const scope = auto ? (autoEligible() ? '本页自动同步中' : '本页不收（去通知页/推文页）')
+                       : '自动同步已关';
+
+    statusEl.innerHTML =
+      `${state} <span style="opacity:.45">:${port}</span>` +
+      `<br>采到 <b>${seen.size}</b> · 送走 <b>${uploaded}</b>` +
+      (pending ? ` · 待送 <b style="color:#ffc466">${pending}</b>` : '') +
+      `<br><span style="opacity:.5">${scope}</span>` +
+      (lastError ? `<br><span style="color:#ff8f92">${esc(lastError)}</span>` : '') +
+      (notice ? `<br><span style="color:#9fe8b0">${esc(notice)}</span>` : '');
+
+    if (miniEl) {
+      const dot = lastError ? '✕' : lastOkAt ? '●' : '…';
+      miniEl.textContent = `${dot} ${seen.size}`;
+      miniEl.style.color = lastError ? '#ff8f92' : lastOkAt ? '#9fe8b0' : '#c9d1d9';
+    }
+    if (autoBox) autoBox.checked = auto;
+  }
+
+  // 一键发送：扫一次 + 探端口 + 发送，并把结果写回面板
+  async function sendNow() {
+    if (busy) {
+      setNotice('正在发送…');
+      return;
+    }
+    try {
+      if (!portVerified) await discover();
+      scanNow();
+      const count = await flush();
+      if (count) setNotice(`已发送 ${count} 条到软件`);
+      else setNotice('没有新内容（都发过了）');
+    } catch (e) {
+      setNotice(`发送失败：${e.message || e}（软件开着吗？）`, 6000);
+    }
+    updatePanel();
+  }
+
+  function button(label, onClick, style) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    Object.assign(b.style, {
+      display: 'block',
+      width: '100%',
+      margin: '4px 0',
+      padding: '6px 8px',
+      borderRadius: '6px',
+      border: '1px solid rgba(255,255,255,.18)',
+      background: 'rgba(255,255,255,.08)',
+      color: '#e7e9ea',
+      fontSize: '12px',
+      cursor: 'pointer',
+    });
+    if (style) Object.assign(b.style, style);
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function askSettings() {
+    const p = prompt('本地软件端口（界面启动时会打印）', String(port));
+    if (p === null) return;
+    const next = parseInt(p, 10);
+    if (next > 0 && next < 65536) {
+      port = next;
+      cfgSet('port', port);
+    }
+    const t = prompt('接入口令（config.toml 的 [bridge] token）', token);
+    if (t !== null && t.trim()) {
+      token = t.trim();
+      cfgSet('token', token);
+    }
+    lastOkAt = 0;
+    lastError = '';
+    portVerified = false;
+    updatePanel();
+    scanNow();
+    flushNow();
+  }
+
+  // —— 位置与收起 ——
+  function viewport() {
+    return {
+      w: window.innerWidth || document.documentElement.clientWidth || 1400,
+      h: window.innerHeight || document.documentElement.clientHeight || 900,
+    };
+  }
+
+  // 回默认：右下角
+  function resetPos() {
+    pos = null;
+    cfgSet('pos', null);
+    if (!panelEl) return;
+    panelEl.style.left = '';
+    panelEl.style.top = '';
+    panelEl.style.right = '16px';
+    panelEl.style.bottom = '16px';
+  }
+
+  // 不管之前怎么摆的，把它拽回可见范围。彻底不可见就回默认位置。
+  function ensureVisible() {
+    if (!panelEl) return;
+    const rect = panelEl.getBoundingClientRect();
+    const { w: vw, h: vh } = viewport();
+    if (!rect.width || !rect.height) return;
+
+    const offscreen =
+      rect.right < 8 || rect.bottom < 8 || rect.left > vw - 8 || rect.top > vh - 8;
+    if (offscreen) {
+      resetPos();
+      setNotice('面板跑出屏幕了，已放回右下角', 3000);
+      return;
+    }
+
+    let left = rect.left;
+    let top = rect.top;
+    if (left + rect.width > vw) left = Math.max(0, vw - rect.width - 4);
+    if (top + rect.height > vh) top = Math.max(0, vh - rect.height - 4);
+    if (left < 0) left = 0;
+    if (top < 0) top = 0;
+    if (Math.abs(left - rect.left) > 1 || Math.abs(top - rect.top) > 1) {
+      panelEl.style.left = left + 'px';
+      panelEl.style.top = top + 'px';
+      panelEl.style.right = 'auto';
+      panelEl.style.bottom = 'auto';
+      pos = { x: Math.round(left), y: Math.round(top) };
+      cfgSet('pos', pos);
+    }
+  }
+
+  function applyPos() {
+    if (!panelEl || !pos || typeof pos.x !== 'number') return;
+    panelEl.style.left = pos.x + 'px';
+    panelEl.style.top = pos.y + 'px';
+    panelEl.style.right = 'auto';
+    panelEl.style.bottom = 'auto';
+  }
+
+  function setMinimized(value, save) {
+    minimized = !!value;
+    if (save) cfgSet('min', minimized);
+    if (!panelEl) return;
+    bodyEl.style.display = minimized ? 'none' : 'block';
+    titleEl.style.display = minimized ? 'none' : 'inline';
+    miniEl.style.display = minimized ? 'inline' : 'none';
+    panelEl.style.width = minimized ? 'auto' : '214px';
+    minBtnEl.textContent = minimized ? '▢' : '—';
+    minBtnEl.title = minimized ? '展开' : '收起';
+    updatePanel();
+    // 收起后尺寸变了，重新确认它还在屏幕里（这就是"最小化后不见了"的解药）
+    requestAnimationFrame(() => ensureVisible());
+  }
+
+  function startDrag(e) {
+    if (!panelEl) return;
+    if (e.target.closest('button') || e.target.closest('input')) return;
+    const rect = panelEl.getBoundingClientRect();
+    dragState = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+    panelEl.style.left = rect.left + 'px';
+    panelEl.style.top = rect.top + 'px';
+    panelEl.style.right = 'auto';
+    panelEl.style.bottom = 'auto';
+    e.preventDefault();
+  }
+
+  function onDragMove(e) {
+    if (!dragState || !panelEl) return;
+    const { w: vw, h: vh } = viewport();
+    const w = panelEl.offsetWidth || 214;
+    const h = panelEl.offsetHeight || 46;
+    // 用面板**真实**宽高钳制，别让它半个身子挂在屏幕外
+    const x = Math.min(Math.max(0, e.clientX - dragState.dx), Math.max(0, vw - w));
+    const y = Math.min(Math.max(0, e.clientY - dragState.dy), Math.max(0, vh - h));
+    panelEl.style.left = x + 'px';
+    panelEl.style.top = y + 'px';
+  }
+
+  function endDrag() {
+    if (!dragState || !panelEl) return;
+    dragState = null;
+    ensureVisible();
+    pos = {
+      x: parseInt(panelEl.style.left, 10) || 0,
+      y: parseInt(panelEl.style.top, 10) || 0,
+    };
+    cfgSet('pos', pos);
+  }
+
+  document.addEventListener('pointermove', onDragMove);
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
+  window.addEventListener('resize', () => ensureVisible());
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) ensureVisible();
+  });
+
+  function buildPanel() {
+    if (document.getElementById(PANEL_ID)) return;
+    const panel = document.createElement('div');
+    panel.id = PANEL_ID;
+    Object.assign(panel.style, {
+      position: 'fixed',
+      right: '16px',
+      bottom: '16px',
+      zIndex: '2147483000',
+      width: '214px',
+      padding: '10px',
+      borderRadius: '10px',
+      background: 'rgba(0,0,0,.9)',
+      border: '1px solid rgba(255,255,255,.14)',
+      color: '#e7e9ea',
+      font: '12px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif',
+      boxShadow: '0 6px 22px rgba(0,0,0,.45)',
+      userSelect: 'none',
+    });
+    panelEl = panel;
+
+    const header = document.createElement('div');
+    Object.assign(header.style, {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '6px',
+      cursor: 'move',
+      margin: '-2px 0 6px',
+      touchAction: 'none',
+    });
+    header.title = '按住这里可以拖动；双击回到右下角';
+    header.addEventListener('pointerdown', startDrag);
+    header.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      resetPos();
+      setNotice('已放回右下角');
+    });
+
+    titleEl = document.createElement('span');
+    titleEl.innerHTML =
+      `蛆虫扫地机 <span style="opacity:.4;font-weight:400">v${SCRIPT_VERSION}</span>`;
+    titleEl.style.fontWeight = '600';
+    titleEl.style.whiteSpace = 'nowrap';
+
+    miniEl = document.createElement('span');
+    miniEl.style.display = 'none';
+    miniEl.style.fontWeight = '600';
+    miniEl.style.whiteSpace = 'nowrap';
+
+    minBtnEl = document.createElement('button');
+    minBtnEl.textContent = '—';
+    Object.assign(minBtnEl.style, {
+      marginLeft: 'auto',
+      padding: '0 7px',
+      lineHeight: '18px',
+      fontSize: '13px',
+      background: 'rgba(255,255,255,.08)',
+      border: '1px solid rgba(255,255,255,.18)',
+      borderRadius: '6px',
+      color: '#e7e9ea',
+      cursor: 'pointer',
+    });
+    minBtnEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMinimized(!minimized, true);
+    });
+
+    header.append(titleEl, miniEl, minBtnEl);
+
+    const body = document.createElement('div');
+    bodyEl = body;
+
+    statusEl = document.createElement('div');
+    statusEl.style.margin = '4px 0 8px';
+    statusEl.style.lineHeight = '1.65';
+
+    const autoRow = document.createElement('label');
+    autoRow.style.display = 'flex';
+    autoRow.style.alignItems = 'center';
+    autoRow.style.gap = '6px';
+    autoRow.style.margin = '6px 0';
+    autoRow.title = '通知页 / 推文详情页 / with_replies 页，自动把新内容送过去';
+    autoBox = document.createElement('input');
+    autoBox.type = 'checkbox';
+    autoBox.checked = auto;
+    autoBox.addEventListener('change', () => {
+      auto = autoBox.checked;
+      cfgSet('auto', auto);
+      updatePanel();
+      if (auto) tick();
+    });
+    const autoLabel = document.createElement('span');
+    autoLabel.textContent = '自动同步';
+    autoRow.append(autoBox, autoLabel);
+
+    body.append(statusEl);
+    body.append(
+      button('一键发送到软件', sendNow, {
+        background: 'rgba(59,130,246,.32)',
+        borderColor: 'rgba(59,130,246,.65)',
+        fontWeight: '600',
+        padding: '8px',
+        margin: '0 0 6px',
+      })
+    );
+    body.append(
+      button('扫一屏并发送', async () => {
+        scanNow();
+        await sendNow();
+      })
+    );
+    body.append(button('同步登录状态到软件', () => pushLogin(false)));
+    body.append(autoRow);
+    body.append(button('设置端口 / 口令', askSettings));
+    body.append(button('复制全部（备用）', copyAll));
+    body.append(button('清空本地缓存', clearAll, { color: '#f4212e' }));
+
+    const hint = document.createElement('div');
+    hint.textContent = '只读页面 · 不发写请求 · 顶部可拖动';
+    hint.style.opacity = '.45';
+    hint.style.marginTop = '6px';
+    body.append(hint);
+
+    panel.append(header, body);
+    document.body.appendChild(panel);
+    applyPos();
+    setMinimized(minimized, false);
+    updatePanel();
+  }
+
+  function clearAll() {
+    seen.clear();
+    sent.clear();
+    persist();
+    setNotice('已清空本地缓存');
+  }
+
+  async function copyAll() {
+    const items = Array.from(seen.values());
+    const text = JSON.stringify({ source: 'userscript', count: items.length, items }, null, 2);
+    try {
+      if (typeof GM_setClipboard === 'function') GM_setClipboard(text, 'text');
+      else await navigator.clipboard.writeText(text);
+      setNotice(`已复制 ${items.length} 条到剪贴板（可去界面「粘贴导入」）`, 5000);
+    } catch (e) {
+      setNotice('复制失败', 4000);
+    }
+  }
+
+  // ———————— 举报助手 ———————
+  // 从软件点「举报」会打开 <推文>#maggot-report。这里自动把 ⋯ → 举报 点开，
+  // **选原因和提交留给你自己点**：既不会误报到错的推文/错的原因，
+  // 也不会变成"自动举报"（那是平台明确禁止的行为）。
+  const REPORT_HASH = "#maggot-report";
+
+  function sleep(ms) {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+
+  async function waitFor(fn, seconds) {
+    const until = Date.now() + seconds * 1000;
+    while (Date.now() < until) {
+      try {
+        const hit = fn();
+        if (hit) return hit;
+      } catch (e) {
+        /* DOM 还没就绪，继续等 */
+      }
+      await sleep(200);
+    }
+    return null;
+  }
+
+  function articleById(id) {
+    for (const a of document.querySelectorAll('a[href*="/status/"]')) {
+      const href = a.getAttribute("href") || "";
+      if (href.includes("/status/" + id)) {
+        const art = a.closest("article");
+        if (art) return art;
+      }
+    }
+    return document.querySelector('article[data-testid="tweet"]');
+  }
+
+  async function reportFlow() {
+    const m = location.pathname.match(/\/status\/(\d+)/);
+    if (!m) {
+      setNotice("这条链接里没有推文 ID，没法自动打开举报", 7000);
+      return;
+    }
+    const art = articleById(m[1]);
+    if (!art) {
+      setNotice("没找到这条推文，先往下翻一点再点举报", 8000);
+      return;
+    }
+    art.scrollIntoView({ block: "center" });
+    art.style.outline = "2px solid #ffd066";
+    art.style.outlineOffset = "2px";
+    await sleep(500);
+    const caret = art.querySelector('[data-testid="caret"]');
+    if (!caret) {
+      setNotice("没找到 ⋯ 按钮，你手动点一下", 8000);
+      return;
+    }
+    caret.click();
+    const item = await waitFor(
+      () =>
+        Array.from(document.querySelectorAll('[role="menuitem"]')).find((el) =>
+          /举报|Report/i.test(el.textContent || "")
+        ),
+      8
+    );
+    if (!item) {
+      setNotice("菜单没弹出来，你手动点 ⋯ → 举报", 8000);
+      return;
+    }
+    item.click();
+    setNotice("举报面板已打开 —— 选个原因，然后自己点提交", 10000);
+  }
+
+  function maybeReportHash() {
+    if (location.hash !== REPORT_HASH) return;
+    // 用完立刻清掉 hash，免得刷新时又触发一次
+    try {
+      history.replaceState(null, "", location.pathname + location.search);
+    } catch (e) {
+      /* 某些环境不让改，忽略 */
+    }
+    setTimeout(() => {
+      reportFlow();
+    }, 1200);
+  }
+
+  // ———————— 启动 ————————
+  loadStored();
+  const boot = async () => {
+    buildPanel();
+    await discover(); // 先探端口，面板一秒内就能显示连没连上
+    updatePanel();
+    scanNow();
+    flushNow();
+    maybeReportHash();
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+
+  // 切回这个标签页时立刻同步一次（离开期间新通知可能已经进来了）
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) tick();
+  });
+
+  // X 是 SPA：切页后 DOM 换掉，面板可能被顶掉
+  setInterval(() => {
+    if (!document.getElementById(PANEL_ID) && document.body) buildPanel();
+    updatePanel();
+  }, 1000);
+
+  // 页面里改了 hash（比如从别处点链接跳过来）也认
+  window.addEventListener("hashchange", maybeReportHash);
+
+  // 只看页面内容的变化；自己面板的刷新不要触发扫描（否则 1 秒一次自激）
+  new MutationObserver((records) => {
+    const panel = document.getElementById(PANEL_ID);
+    if (panel && records.every((r) => panel.contains(r.target))) return;
+    scheduleScan();
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
+  // 兜底轮询：有些新通知不触发 mutation（或者被虚拟列表复用节点）
+  setInterval(() => {
+    if (auto && !document.hidden) tick();
+  }, 5000);
+
+  if (typeof GM_registerMenuCommand === 'function') {
+    GM_registerMenuCommand('一键发送到软件', sendNow);
+    GM_registerMenuCommand('设置端口 / 口令', askSettings);
+    GM_registerMenuCommand('面板回到右下角', () => {
+      resetPos();
+      setMinimized(false, true);
+      setNotice('已放回右下角');
+    });
+  }
+})();

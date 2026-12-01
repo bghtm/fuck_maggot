@@ -1227,6 +1227,20 @@ MOCK_PAGE = r"""<!doctype html>
   </article>
 
   <article data-testid="tweet">
+    <div role="link" class="wrapped">
+      <div class="av"></div>
+      <div class="main">
+        <div class="head">
+          <a href="/wrapped" data-testid="User-Name"><span class="name">被包住的</span><span class="handle">@wrapped</span></a>
+          <span class="dot">·</span>
+          <a href="/wrapped/status/1900000000000000009"><time datetime="2026-12-01T00:50:00Z">5小时</time></a>
+        </div>
+        <div data-testid="tweetText">整个卡片被 div[role=link] 包住，跨畜</div>
+      </div>
+    </div>
+  </article>
+
+  <article data-testid="tweet">
     <div class="av"></div>
     <div class="main">
       <div class="head">

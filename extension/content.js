@@ -136,7 +136,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '1.6.0';
+  const SCRIPT_VERSION = '1.7.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -297,17 +297,33 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   // 把引用块标成单元（幂等，每次扫描先跑一遍）
+  //
+  // ★ 这一步最容易出事：X 的卡片里本来就有一堆 div[role=link]
+  // （整条卡片可点、图片可点、引用块可点）。一旦把「包住整条推文」的那个
+  // 标成单元，这条卡片自己的正文就会被 ownQuery 排除掉 —— 表现就是**完全没有胶囊**。
+  // 所以：只认「不包含本条作者名」的块，标完再自检一次，破坏就撤销。
   function markUnits() {
     for (const article of document.querySelectorAll('article')) {
-      const ownName = ownQuery(article, '[data-testid="User-Name"]');
+      // 用未过滤的第一个 User-Name：它一定是本条作者自己的
+      const firstBoxName = article.querySelector('[data-testid="User-Name"]');
+      const markedHere = [];
       for (const box of article.querySelectorAll('div[role="link"]')) {
         if (box.dataset.maggotUnit === '1') continue;
         if (box.closest('article') !== article) continue;
         if (box.querySelector('article')) continue; // 真嵌套的交给它自己
-        if (ownName && box.contains(ownName)) continue; // 别把整条卡片当引用
+        if (firstBoxName && box.contains(firstBoxName)) continue; // 包住整条卡片 → 不是引用
         if (!box.querySelector('[data-testid="tweetText"]')) continue;
         if (!box.querySelector('[data-testid="User-Name"]')) continue;
         box.dataset.maggotUnit = '1';
+        markedHere.push(box);
+      }
+      // 自检：标完之后本条卡片的正文应该还在。找不到就全撤掉。
+      if (markedHere.length) {
+        const ownText = ownQueryAll(article, '[data-testid="tweetText"]');
+        const anyText = article.querySelectorAll('[data-testid="tweetText"]').length;
+        if (!ownText.length && anyText > 0) {
+          for (const box of markedHere) delete box.dataset.maggotUnit;
+        }
       }
     }
   }
@@ -331,8 +347,12 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   function textOf(node) {
     const texts = ownQueryAll(node, '[data-testid="tweetText"]');
-    if (!texts.length) return '';
-    return texts[0].innerText || texts[0].textContent || '';
+    if (texts.length) return texts[0].innerText || texts[0].textContent || '';
+    // 兜底：万一单元划分出岔子，整条卡片只有一段正文时就用它
+    // （只有一段就不可能串位，宁可上标签也别整条没标记）
+    const all = node.querySelectorAll('[data-testid="tweetText"]');
+    if (all.length === 1) return all[0].innerText || all[0].textContent || '';
+    return '';
   }
 
   // 头像：X 的头像都是 pbs.twimg.com/profile_images/...，把 _normal 换成 400x400 更清楚
@@ -495,41 +515,50 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   function scanOnce() {
     // 一次扫描只解析一次自己的 handle（每张卡都查会拖慢整轮，慢到抓不住）
     const me = (myHandle() || '').toLowerCase();
-    markUnits();
+    try {
+      markUnits();
+    } catch (e) {
+      console.warn('[maggot] 标记引用块失败，跳过本轮标记：', e);
+    }
     // 卡片 = article + 被标出来的引用块。引用推文也要单独判定、单独上标签。
     const nodes = document.querySelectorAll('[data-maggot-unit="1"], article');
     let added = 0;
     for (const node of nodes) {
-      if (node !== document.body && unitOf(node) !== node) continue; // 只处理顶层单元
-      // 先用便宜的方式（只看链接）判断是不是已经收过，
-      // 命中就跳过，不再读 innerText（那是整轮里最贵的一步）
-      const status = statusOf(node);
-      if (status.id && seen.has(status.id)) {
-        // 收过了也要补一次装饰：X 滚动时节点会被复用，标签会被冲掉
-        if (scoreCache.has(status.id)) decorate(node, scoreCache.get(status.id));
-        else queueScore(node, status.id, textOf(node).trim());
-        continue;
-      }
-      const item = extract(node, me, status);
-      if (!item) {
-        // 收不进来（比如帖子详情页的主楼没有自己的 status 链接，
-        // 只有引用块里那个）也要能上标签 —— 用正文哈希当 key。
-        const ownText = textOf(node).trim();
-        if (ownText) {
-          const key = 'h' + hash(ownText.slice(0, 160));
-          if (scoreCache.has(key)) decorate(node, scoreCache.get(key));
-          else queueScore(node, key, ownText);
+      if (unitOf(node) !== node) continue; // 只处理顶层单元
+      try {
+        // 先用便宜的方式（只看链接）判断是不是已经收过，
+        // 命中就跳过，不再读 innerText（那是整轮里最贵的一步）
+        const status = statusOf(node);
+        if (status.id && seen.has(status.id)) {
+          // 收过了也要补一次装饰：X 滚动时节点会被复用，标签会被冲掉
+          if (scoreCache.has(status.id)) decorate(node, scoreCache.get(status.id));
+          else queueScore(node, status.id, textOf(node).trim());
+          continue;
         }
-        continue;
+        const item = extract(node, me, status);
+        if (!item) {
+          // 收不进来（比如帖子详情页的主楼没有自己的 status 链接，
+          // 只有引用块里那个）也要能上标签 —— 用正文哈希当 key。
+          const ownText = textOf(node).trim();
+          if (ownText) {
+            const key = 'h' + hash(ownText.slice(0, 160));
+            if (scoreCache.has(key)) decorate(node, scoreCache.get(key));
+            else queueScore(node, key, ownText);
+          }
+          continue;
+        }
+        if (seen.has(item.id)) {
+          if (!scoreCache.has(item.id)) scoreCache.set(item.id, scoreText(item.text));
+          decorate(node, scoreCache.get(item.id));
+          continue;
+        }
+        seen.set(item.id, item);
+        queueScore(node, item.id, item.text);
+        added += 1;
+      } catch (e) {
+        // 单张卡片出错不要拖垮整轮（X 的 DOM 千奇百怪）
+        console.warn('[maggot] 这条卡片处理失败，跳过：', e);
       }
-      if (seen.has(item.id)) {
-        decorate(node, scoreCache.get(item.id) || scoreText(item.text));
-        if (!scoreCache.has(item.id)) scoreCache.set(item.id, scoreText(item.text));
-        continue;
-      }
-      seen.set(item.id, item);
-      queueScore(node, item.id, item.text);
-      added += 1;
     }
     if (added) persist();
     return added;
@@ -778,10 +807,14 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // 不能用 time —— 帖子详情页里外层推文的头部没有 <time>（时间是纯文本），
   // 拿 time 会抓到引用块里的那个，胶囊就贴到引用上了。
   function holderFor(article) {
-    const name = ownQuery(article, '[data-testid="User-Name"]');
+    const name =
+      ownQuery(article, '[data-testid="User-Name"]') ||
+      article.querySelector('[data-testid="User-Name"]');
     if (!name) return null;
     const row = name.parentElement;
-    if (!row || unitOf(row) !== article) return null;
+    if (!row) return null;
+    // 正常情况下这一行属于本条卡片；万一是被误标出来的单元，也照挂不误
+    if (unitOf(row) !== article && unitOf(row) !== unitOf(article)) return null;
     return row;
   }
 
@@ -1103,15 +1136,13 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   // ———————— 自动扫描 ————————
-  const AUTO_PATHS = [
-    /^\/notifications/,
-    /^\/i\/notifications/,
-    /\/status\/\d+/,
-    /^\/[^/]+\/with_replies/,
-    /^\/home/,
-  ];
+  // 哪些页面干活：默认全站都干，只排除没必要的地方。
+  // 以前是「白名单只有通知/时间线/推文页」，结果在用户主页、搜索页、列表页
+  // 全都没有胶囊 —— 看着就像「扩展坏了」。
+  const SKIP_PATHS = [/^\/messages/, /^\/settings/, /^\/i\//, /^\/compose/, /^\/login/, /^\/signup/];
   function autoEligible() {
-    return AUTO_PATHS.some((re) => re.test(location.pathname));
+    const path = location.pathname;
+    return !SKIP_PATHS.some((re) => re.test(path));
   }
 
   let mutTimer = null;
@@ -1139,11 +1170,36 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     }
   }
 
+  let diagAt = 0;
+  let errAt = 0;
   function tick() {
-    if (!auto) return;
+    // 注意：auto 只管「要不要往软件送」，不能管「要不要标记」。
+    // 以前 auto=false 就直接 return，结果关掉自动同步 = 连胶囊都没了。
     if (!autoEligible()) return;
-    scanNow();
-    flushNow();
+    try {
+      scanNow();
+    } catch (e) {
+      // 一张卡出错不该拖垮整轮
+      if (Date.now() - errAt > 30000) {
+        errAt = Date.now();
+        console.error('[maggot] 扫描出错：', e);
+      }
+    }
+    if (auto) flushNow();
+    // 诊断：页面上有卡片但一个胶囊都没有 —— 说明 DOM 结构和预期不一样，
+    // 在控制台打一次，方便把原因发出来（每 30 秒最多一次）
+    const now = Date.now();
+    if (now - diagAt > 30000) {
+      const articles = document.querySelectorAll('article').length;
+      const badges = document.querySelectorAll('.maggot-badge').length;
+      if (articles > 0 && badges === 0) {
+        diagAt = now;
+        console.warn(
+          `[maggot] 扫描到 ${articles} 条卡片但没有画出任何胶囊。` +
+            `可能是 X 的 DOM 变了，请把这个警告截图发出来。`
+        );
+      }
+    }
   }
 
   function scheduleScan() {
@@ -1187,7 +1243,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     else if (lastOkAt) state = '<span style="color:#9fe8b0">● 已连接</span>';
     else state = '<span style="opacity:.6">… 探测端口</span>';
 
-    const scope = auto ? (autoEligible() ? '本页自动同步中' : '本页不收（去通知页/推文页）')
+    const scope = auto ? (autoEligible() ? '本页自动标记中' : '本页不处理（消息/设置页）')
                        : '自动同步已关';
 
     statusEl.innerHTML =

@@ -2,9 +2,16 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fuck_maggot.classify import Classifier, aggression, bot_heuristics, normalize, squeeze
+from fuck_maggot.classify import (
+    DEFAULT_WEIGHTS,
+    Classifier,
+    aggression,
+    bot_heuristics,
+    normalize,
+    squeeze,
+)
 from fuck_maggot.config import load_config
-from fuck_maggot.lexicon import load_for, parse_entries
+from fuck_maggot.lexicon import DEFAULT_ENTRIES, load_for, parse_entries
 from fuck_maggot.models import Author, Item
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -126,13 +133,20 @@ class ShippedLexiconTests(unittest.TestCase):
 
 
 class AggressionTests(unittest.TestCase):
-    """弱黑话（跨出/跨区）+ 攻击语气 → 直接进建议拉黑；正常讨论不受影响。"""
+    """弱黑话（跨出/跨区）+ 攻击语气 → 直接进建议拉黑；正常讨论不受影响。
+
+    注意：这里用**内置默认词表**，不读项目根目录的 lexicon.toml ——
+    那是用户自己的配置（比如把「跨出」权重从 1.0 调到 4.5），
+    拿它测引擎行为会一改词表就红。
+    """
 
     def setUp(self):
-        cfg = load_config(REPO_ROOT)
-        ents, _ = load_for(cfg)
+        ents, _ = parse_entries(list(DEFAULT_ENTRIES))
         self.clf = Classifier(
-            ents, weights=cfg.weights, min_score_review=2.0, min_score_block=6.0
+            ents,
+            weights=dict(DEFAULT_WEIGHTS),
+            min_score_review=2.0,
+            min_score_block=6.0,
         )
 
     def test_attacking_dogwhistle_reaches_block(self):
