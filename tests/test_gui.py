@@ -686,6 +686,59 @@ class GuiTests(unittest.TestCase):
         res = self.post("/api/open", {"url": "file:///C:/Windows/System32/calc.exe"})
         self.assertFalse(res["ok"])
 
+    # —— 就地打分（采集器把标签画到推文上）——
+    def test_score_endpoint(self):
+        req = urllib.request.Request(
+            self.url("/api/score"),
+            data=json.dumps(
+                {
+                    "items": [
+                        {"key": "k1", "text": "跨畜 就是该 阉了，去死吧"},
+                        {"key": "k2", "text": "谢谢分享"},
+                    ]
+                },
+                ensure_ascii=False,
+            ).encode("utf-8"),
+            headers={"content-type": "application/json", "X-Maggot-Token": TOKEN},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.load(resp)
+        self.assertTrue(data["ok"], data)
+        bad = data["results"]["k1"]
+        self.assertGreaterEqual(bad["score"], 6.0)
+        self.assertEqual(bad["suggested"], "block")
+        self.assertNotIn("跨畜", bad["masked"])  # 已经打码
+        self.assertIn("跨", bad["masked"])
+        good = data["results"]["k2"]
+        self.assertEqual(good["score"], 0.0)
+        self.assertEqual(good["masked"], "谢谢分享")
+
+    def test_score_requires_token(self):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/score",
+            data=json.dumps({"items": [{"key": "k", "text": "x"}]}).encode(),
+            headers={"content-type": "application/json"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+
+    def test_userscript_is_served(self):
+        with urllib.request.urlopen(self.url("/fuck_maggot_capture.user.js"), timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/javascript", resp.headers.get("content-type", ""))
+            body = resp.read().decode("utf-8")
+        self.assertIn("==UserScript==", body)
+        self.assertIn("GM_xmlhttpRequest", body)
+
+    def test_mock_page_is_served(self):
+        with urllib.request.urlopen(self.url("/notifications"), timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            body = resp.read().decode("utf-8")
+        self.assertIn('data-testid="tweetText"', body)
+
     # —— 批量 ——
     def test_batch_ignore_deletes(self):
         res = self.post("/api/batch", {"action": "ignore", "ids": ["t1", "t2"]})

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         蛆除打辱 · 采集器（自动上报）
 // @namespace    fuck_maggot
-// @version      0.12.0
+// @version      1.0.0
 // @description  只读页面，把通知/回复自动送到本地软件。不发任何写请求，不碰 cookie。
 // @author       you
 // @match        https://x.com/*
@@ -37,7 +37,7 @@
   const PANEL_ID = 'fuck-maggot-panel';
   // 版本号直接读油猴的 @version，免得面板上写的和实际装的对不上
   const SCRIPT_VERSION =
-    (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '0.11.0';
+    (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '1.0.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -110,8 +110,9 @@
 
     return fetch(url, {
       method: opts.method || 'GET',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-maggot-token': token },
       body: opts.data,
+      signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
     }).then(async (res) => ({ status: res.status, data: await res.json().catch(() => ({})) }));
   }
 
@@ -362,11 +363,18 @@
       // 先用便宜的方式（只看链接）判断是不是已经收过，
       // 命中就跳过，不再读 innerText（那是整轮里最贵的一步）
       const status = statusOf(node);
-      if (status.id && seen.has(status.id)) continue;
+      if (status.id && seen.has(status.id)) {
+        // 收过了，但还没上过标签的话顺手补一次打分
+        if (!scoreCache.has(status.id) && !pendingScore.has(status.id)) {
+          queueScore(node, status.id, textOf(node).trim());
+        }
+        continue;
+      }
       const item = extract(node, me, status);
       if (!item) continue;
       if (seen.has(item.id)) continue;
       seen.set(item.id, item);
+      queueScore(node, item.id, item.text);
       added += 1;
     }
     if (added) persist();
@@ -442,6 +450,131 @@
       if (!silent) setNotice("同步失败：" + (e.message || e), 7000);
     }
     return false;
+  }
+
+  // ———————— 就地打分：分数和标签直接画在推文上 ————————
+  const scoreCache = new Map(); // key -> {score, labels, suggested, level, masked, locked}
+  const pendingScore = new Map(); // key -> {text}
+  const articleByKey = new Map(); // key -> <article>
+  let scoreTimer = null;
+  let badged = 0;
+
+  const BADGE_STYLE = `
+    .maggot-badge{display:inline-flex;align-items:center;gap:4px;margin-left:8px;
+      padding:1px 7px;border-radius:99px;font:600 11px/1.6 system-ui,sans-serif;
+      border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);
+      color:#c9d1d9;cursor:default;vertical-align:middle;white-space:nowrap}
+    .maggot-badge.s-block{border-color:rgba(229,72,77,.75);background:rgba(229,72,77,.16);color:#ff9a9d}
+    .maggot-badge.s-review{border-color:rgba(245,165,36,.7);background:rgba(245,165,36,.14);color:#ffc466}
+    .maggot-badge .m-lbl{padding:0 4px;border-radius:99px;background:rgba(255,255,255,.12);font-weight:500}
+    .maggot-mask-row{display:flex;gap:8px;margin:6px 0 0}
+    .maggot-mask-btn{font:11px/1.6 system-ui,sans-serif;padding:1px 8px;border-radius:99px;
+      border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);
+      color:#c9d1d9;cursor:pointer}
+    .maggot-mask-btn:hover{border-color:#3b82f6;color:#fff}
+  `;
+
+  function ensureStyle() {
+    if (document.getElementById("maggot-style")) return;
+    const style = document.createElement("style");
+    style.id = "maggot-style";
+    style.textContent = BADGE_STYLE;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function badgeFor(r) {
+    const el = document.createElement("span");
+    el.className =
+      "maggot-badge " + (r.suggested === "block" ? "s-block" : r.suggested === "review" ? "s-review" : "");
+    el.title = `蛆虫扫地机：${r.score} 分${r.locked ? "（不可忽略）" : ""}`;
+    el.textContent = r.score.toFixed(1);
+    (r.labels || []).forEach((label) => {
+      const tag = document.createElement("span");
+      tag.className = "m-lbl";
+      tag.textContent = label;
+      el.appendChild(tag);
+    });
+    return el;
+  }
+
+  function applyMask(article, r) {
+    const textEl = article.querySelector('[data-testid="tweetText"]');
+    if (!textEl || !r.masked) return;
+    if (textEl.dataset.maggotMasked === "1") return;
+    const original = textEl.innerHTML;
+    textEl.dataset.maggotOriginal = original;
+    textEl.dataset.maggotMasked = "1";
+    textEl.textContent = r.masked;
+
+    const row = document.createElement("div");
+    row.className = "maggot-mask-row";
+    const btn = document.createElement("button");
+    btn.className = "maggot-mask-btn";
+    btn.textContent = "显示原文";
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const masked = textEl.dataset.maggotMasked === "1";
+      if (masked) {
+        textEl.innerHTML = textEl.dataset.maggotOriginal || "";
+        textEl.dataset.maggotMasked = "0";
+        btn.textContent = "还原脱敏";
+      } else {
+        textEl.textContent = r.masked;
+        textEl.dataset.maggotMasked = "1";
+        btn.textContent = "显示原文";
+      }
+    });
+    row.appendChild(btn);
+    textEl.parentElement.appendChild(row);
+  }
+
+  function decorate(article, r) {
+    if (!article || !r || r.score <= 0) return;
+    if (article.querySelector(".maggot-badge")) return;
+    const time = article.querySelector("time");
+    if (!time) return;
+    const anchor = time.closest("a") || time;
+    const holder = anchor.parentElement || time.parentElement;
+    if (!holder) return;
+    holder.appendChild(badgeFor(r));
+    badged += 1;
+    applyMask(article, r);
+  }
+
+  async function flushScore() {
+    if (!pendingScore.size) return;
+    ensureStyle();
+    const batch = Array.from(pendingScore.entries()).slice(0, 80);
+    batch.forEach(([key]) => pendingScore.delete(key));
+    const items = batch.map(([key, text]) => ({ key, text }));
+    try {
+      const res = await bridge("/api/score", {
+        method: "POST",
+        data: JSON.stringify({ items }),
+      });
+      if (res.status !== 200 || !res.data || !res.data.ok) return;
+      const results = res.data.results || {};
+      Object.keys(results).forEach((key) => {
+        scoreCache.set(key, results[key]);
+        decorate(articleByKey.get(key), results[key]);
+      });
+      updatePanel();
+    } catch (e) {
+      // 软件没开：下一轮扫描会重新排队
+    }
+  }
+
+  function queueScore(article, key, text) {
+    if (!key || !text || scoreCache.has(key)) {
+      if (scoreCache.has(key)) decorate(article, scoreCache.get(key));
+      return;
+    }
+    articleByKey.set(key, article);
+    if (pendingScore.has(key)) return;
+    pendingScore.set(key, text.slice(0, 4000));
+    clearTimeout(scoreTimer);
+    scoreTimer = setTimeout(flushScore, 300);
   }
 
   // ———————— 上报 ————————
@@ -575,6 +708,7 @@
       `${state} <span style="opacity:.45">:${port}</span>` +
       `<br>采到 <b>${seen.size}</b> · 送走 <b>${uploaded}</b>` +
       (pending ? ` · 待送 <b style="color:#ffc466">${pending}</b>` : '') +
+      (badged ? ` · 标记 <b>${badged}</b>` : '') +
       `<br><span style="opacity:.5">${scope}</span>` +
       (lastError ? `<br><span style="color:#ff8f92">${esc(lastError)}</span>` : '') +
       (notice ? `<br><span style="color:#9fe8b0">${esc(notice)}</span>` : '');
@@ -1026,16 +1160,26 @@
   window.addEventListener("hashchange", maybeReportHash);
 
   // 只看页面内容的变化；自己面板的刷新不要触发扫描（否则 1 秒一次自激）
-  new MutationObserver((records) => {
-    const panel = document.getElementById(PANEL_ID);
-    if (panel && records.every((r) => panel.contains(r.target))) return;
-    scheduleScan();
-  }).observe(document.documentElement, { childList: true, subtree: true });
+  function startObserver() {
+    if (!document.documentElement) return;
+    new MutationObserver((records) => {
+      const panel = document.getElementById(PANEL_ID);
+      if (panel && records.every((r) => panel.contains(r.target))) return;
+      scheduleScan();
+    }).observe(document.documentElement, { childList: true, subtree: true });
 
-  // 兜底轮询：有些新通知不触发 mutation（或者被虚拟列表复用节点）
-  setInterval(() => {
-    if (auto && !document.hidden) tick();
-  }, 5000);
+    // 兜底轮询：有些新通知不触发 mutation（或者被虚拟列表复用节点）
+    setInterval(() => {
+      if (auto && !document.hidden) tick();
+    }, 5000);
+  }
+
+  // 脚本可能比 DOM 先到（document-start / CDP 注入），那种情况等文档就绪再挂
+  if (document.documentElement) {
+    startObserver();
+  } else {
+    document.addEventListener('DOMContentLoaded', startObserver, { once: true });
+  }
 
   if (typeof GM_registerMenuCommand === 'function') {
     GM_registerMenuCommand('一键发送到软件', sendNow);

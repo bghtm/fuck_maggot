@@ -44,7 +44,7 @@ from .lexicon import (
     save_custom,
 )
 from .mask import mask_evidence, mask_text
-from .models import Item
+from .models import Author, Item
 from .pipeline import classify_pending
 from .report import evidence
 from .store import Store
@@ -476,6 +476,9 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self._send(status, body, "application/json; charset=utf-8")
 
+    def _html(self, page: str, status: int = 200) -> None:
+        self._send(status, page.encode("utf-8"), "text/html; charset=utf-8")
+
     def _host_ok(self) -> bool:
         host = (self.headers.get("Host") or "").split(":")[0].strip("[]").lower()
         return host in ("127.0.0.1", "localhost", "::1")
@@ -518,9 +521,19 @@ class Handler(BaseHTTPRequestHandler):
                     "auth": self._bridge_ok(provided) or self._token_ok(provided),
                 }
             )
+        if parsed.path == "/fuck_maggot_capture.user.js":
+            # 把采集脚本本身也放出来：用浏览器打开这个地址，
+            # 油猴会直接拦成「安装脚本」页，省得手动复制粘贴
+            script = Path(__file__).resolve().parents[1] / "userscript" / "fuck_maggot_capture.user.js"
+            if not script.exists():
+                return self._json({"ok": False, "message": "找不到采集脚本"}, 404)
+            return self._send(200, script.read_bytes(), "text/javascript; charset=utf-8")
+        if parsed.path == "/notifications":
+            # 本机自测页：一段假的 X 通知流，用来看采集器把分数/标签画成什么样。
+            # 静态页面、不含任何数据，所以不要求 token。
+            return self._html(MOCK_PAGE)
         if not self._token_ok(token):
             return self._json({"ok": False, "message": "token 不对"}, 403)
-
         if parsed.path == "/api/state":
             return self._json(self._state())
         if parsed.path == "/api/items":
@@ -563,6 +576,12 @@ class Handler(BaseHTTPRequestHandler):
 
         token = (parse_qs(parsed.query).get("t") or [""])[0] or str(payload.get("token", ""))
         token = token or (self.headers.get("X-Maggot-Token") or "")
+
+        if parsed.path == "/api/score":
+            # 采集器用它就地打分（页面里显示分数/标签），不落库
+            if not (self._bridge_ok(token) or self._token_ok(token)):
+                return self._json({"ok": False, "message": "来源不可信"}, 403)
+            return self._json(self._wrap(lambda: self._score(payload)))
 
         if parsed.path == "/api/ingest":
             # 三条路都放行：
@@ -687,6 +706,53 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": False, "message": f"内部错误：{exc}"}
 
     # —— 采集上报 ——
+    # —— 给采集器就地打分（页面上直接显示分数/标签）——
+    def _score(self, payload: dict) -> dict:
+        """不落库，纯打分。采集器拿它把标签和分数画到推文旁边。
+
+        请求：{"items":[{"key":"1900...","text":"..."}]}
+        返回：{"results":{"1900...":{"score":8.7,"suggested":"block",
+                "labels":["顺蛆"],"level":"高","masked":"跨* 就是该 阉*"}}}
+        """
+        raw = payload.get("items")
+        if not isinstance(raw, list):
+            return {"ok": False, "message": "items 必须是数组"}
+        app = self.app
+        entries = app.entries
+        clf = app.classifier()
+        out: dict[str, dict] = {}
+        for row in raw[:200]:
+            if not isinstance(row, dict):
+                continue
+            key = str(row.get("key") or "")[:64]
+            text = str(row.get("text") or "")[:4000]
+            if not key:
+                continue
+            if not text.strip():
+                out[key] = {
+                    "score": 0.0,
+                    "suggested": "ignore",
+                    "labels": [],
+                    "level": "低",
+                    "locked": False,
+                    "masked": "",
+                }
+                continue
+            verdict = clf.classify(Item(id=key, text=text, author=Author(id="", screen_name="")))
+            best = max(
+                (float(s.weight) for s in verdict.signals if s.code.startswith("lex:")),
+                default=0.0,
+            )
+            out[key] = {
+                "score": round(float(verdict.score), 1),
+                "suggested": verdict.suggested,
+                "labels": list(verdict.labels),
+                "level": "高" if best >= 4.5 else "中" if best >= 3.0 else "低",
+                "locked": bool(verdict.locked),
+                "masked": mask_text(text, entries),
+            }
+        return {"ok": True, "results": out}
+
     def _ingest(self, payload: dict) -> dict:
         raw_items = payload.get("items")
         if not isinstance(raw_items, list):
@@ -1067,6 +1133,66 @@ def serve(cfg: Config, *, host: str = "127.0.0.1", port: int | None = None,
 
 
 # ———————————————————————— 页面 ————————————————————————
+# 自测页：假的 X 通知流，结构照抄 x.com（article / data-testid），
+# 用来验证采集器把分数标签画在哪、脱敏长什么样。地址：/notifications
+MOCK_PAGE = r"""<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><title>蛆虫扫地机 · 自测页</title>
+<style>
+  body{background:#000;color:#e7e9ea;font:15px/1.5 system-ui,"Segoe UI",sans-serif;margin:0}
+  .wrap{max-width:600px;margin:0 auto;border-left:1px solid #2f3336;border-right:1px solid #2f3336}
+  article{display:flex;gap:12px;padding:12px 16px;border-bottom:1px solid #2f3336}
+  .av{width:40px;height:40px;border-radius:50%;background:#333;flex:none}
+  .main{flex:1;min-width:0}
+  .head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .name{font-weight:700}.handle,.dot{color:#71767b}
+  [data-testid="tweetText"]{margin:4px 0;white-space:pre-wrap}
+  .note{padding:10px 16px;color:#71767b;border-bottom:1px solid #2f3336;font-size:13px}
+</style></head>
+<body>
+<div class="wrap">
+  <div class="note">自测页：下面三条是假推文（结构同 x.com）。
+    采集器连上本机软件后，应该给下面三条分别打上 分数+标签，并给命中项做脱敏。</div>
+
+  <article data-testid="tweet">
+    <div class="av"></div>
+    <div class="main">
+      <div class="head">
+        <a href="/bad_guy" data-testid="User-Name"><span class="name">坏人</span><span class="handle">@bad_guy</span></a>
+        <span class="dot">·</span>
+        <a href="/bad_guy/status/1900000000000000001"><time datetime="2026-12-01T03:00:00Z">2小时</time></a>
+      </div>
+      <div data-testid="tweetText">跨畜 就是该 阉了，去死吧</div>
+    </div>
+  </article>
+
+  <article data-testid="tweet">
+    <div class="av"></div>
+    <div class="main">
+      <div class="head">
+        <a href="/dog" data-testid="User-Name"><span class="name">路人</span><span class="handle">@dog</span></a>
+        <span class="dot">·</span>
+        <a href="/dog/status/1900000000000000002"><time datetime="2026-12-01T02:00:00Z">3小时</time></a>
+      </div>
+      <div data-testid="tweetText">你这种跨区就是傻逼</div>
+    </div>
+  </article>
+
+  <article data-testid="tweet">
+    <div class="av"></div>
+    <div class="main">
+      <div class="head">
+        <a href="/nice" data-testid="User-Name"><span class="name">好人</span><span class="handle">@nice</span></a>
+        <span class="dot">·</span>
+        <a href="/nice/status/1900000000000000003"><time datetime="2026-12-01T01:00:00Z">4小时</time></a>
+      </div>
+      <div data-testid="tweetText">谢谢分享，学到了</div>
+    </div>
+  </article>
+</div>
+</body></html>
+"""
+
 PAGE = r"""<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
