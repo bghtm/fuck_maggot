@@ -21,6 +21,22 @@ ENTRIES = make_entries(
 
 
 class MaskTests(unittest.TestCase):
+    def test_links_are_not_masked(self):
+        """链接整段不脱敏：URL 里不该出现星号，链接还得能点。"""
+        cases = [
+            "你是在找 https://bghtm.github.io/guichu/#/work/gc08",
+            "bghtm.github.io/guichu/#/work/gc08",
+            "看 www.example.com/tranny 这个",
+        ]
+        for text in cases:
+            self.assertEqual(mask_text(text, ENTRIES), text, text)
+
+        # 链接外的照样打码
+        self.assertEqual(
+            mask_text("跨畜 https://x.com/a/status/1 去死", ENTRIES),
+            "跨* https://x.com/a/status/1 去*",
+        )
+
     def test_chinese_keeps_first_char(self):
         self.assertEqual(mask_text("你这个跨畜", ENTRIES), "你这个跨*")
 

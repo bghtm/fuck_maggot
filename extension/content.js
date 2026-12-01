@@ -136,7 +136,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '1.5.0';
+  const SCRIPT_VERSION = '1.6.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -286,25 +286,47 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   // ———————— 从 DOM 抽取 ————————
-  // —— 取「属于这张卡片自己」的节点 ——
-  // X 的引用推文是**嵌套在同一个 <article> 里的另一个 <article>**。
+  // —— 「一条推文」的边界 ——
+  // 一条卡片 = 一个 <article>；引用推文是**卡片里的另一坨内容**，X 用的是
+  // <div role="link">（不是 <article>），所以也要当成一条独立推文来处理，
+  // 不然引用那条既没有胶囊也不会打码。
+  const UNIT_SEL = 'article,[data-maggot-unit="1"]';
+
+  function unitOf(el) {
+    return el ? el.closest(UNIT_SEL) : null;
+  }
+
+  // 把引用块标成单元（幂等，每次扫描先跑一遍）
+  function markUnits() {
+    for (const article of document.querySelectorAll('article')) {
+      const ownName = ownQuery(article, '[data-testid="User-Name"]');
+      for (const box of article.querySelectorAll('div[role="link"]')) {
+        if (box.dataset.maggotUnit === '1') continue;
+        if (box.closest('article') !== article) continue;
+        if (box.querySelector('article')) continue; // 真嵌套的交给它自己
+        if (ownName && box.contains(ownName)) continue; // 别把整条卡片当引用
+        if (!box.querySelector('[data-testid="tweetText"]')) continue;
+        if (!box.querySelector('[data-testid="User-Name"]')) continue;
+        box.dataset.maggotUnit = '1';
+      }
+    }
+  }
+
+  // —— 取「属于这条推文自己」的节点 ——
   // 直接 querySelector 会先命中引用块里的节点，于是标签被贴到引用的那条上。
-  // 这里把「最近的 article 祖先不是自己」的节点全部跳过。
+  // 这里把「最近的单元祖先不是自己」的节点全部跳过。
   function ownQuery(root, selector) {
     if (!root) return null;
     const all = root.querySelectorAll(selector);
     for (const el of all) {
-      const owner = el.closest('article');
-      if (owner === root) return el;
+      if (unitOf(el) === root) return el;
     }
     return null;
   }
 
   function ownQueryAll(root, selector) {
     if (!root) return [];
-    return Array.from(root.querySelectorAll(selector)).filter(
-      (el) => el.closest('article') === root
-    );
+    return Array.from(root.querySelectorAll(selector)).filter((el) => unitOf(el) === root);
   }
 
   function textOf(node) {
@@ -473,11 +495,12 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   function scanOnce() {
     // 一次扫描只解析一次自己的 handle（每张卡都查会拖慢整轮，慢到抓不住）
     const me = (myHandle() || '').toLowerCase();
-    // 用 article 全收。只查 data-testid="tweet" 会漏掉通知页里
-    // 没有这个 testid 的卡片——表现就是「有时候抓不到」。
-    const nodes = document.querySelectorAll('article');
+    markUnits();
+    // 卡片 = article + 被标出来的引用块。引用推文也要单独判定、单独上标签。
+    const nodes = document.querySelectorAll('[data-maggot-unit="1"], article');
     let added = 0;
     for (const node of nodes) {
+      if (node !== document.body && unitOf(node) !== node) continue; // 只处理顶层单元
       // 先用便宜的方式（只看链接）判断是不是已经收过，
       // 命中就跳过，不再读 innerText（那是整轮里最贵的一步）
       const status = statusOf(node);
@@ -684,35 +707,68 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     return el;
   }
 
-  function applyMask(article, r) {
+  // 打码只改文本节点，**不碰 <a>**：
+  // 把整段 textContent 重写会把推文里的链接（<a href>）一起干掉，
+  // 链接就变成不可点的纯文字了。所以这里按文本节点逐个替换，
+  // 链接、@提及、emoji 图片全部原样留着。
+  const MASK_STATE = new WeakMap(); // textEl -> [[node, 原文], ...]
+
+  function maskTextNodes(textEl, floor) {
+    const nodes = [];
+    (function walk(node) {
+      for (const child of Array.from(node.childNodes)) {
+        if (child.nodeType === 3) {
+          nodes.push(child);
+        } else if (child.nodeType === 1) {
+          const tag = child.tagName;
+          if (tag === "A" || tag === "IMG" || tag === "BR") continue; // 链接/图标/换行不动
+          walk(child);
+        }
+      }
+    })(textEl);
+
+    const changed = [];
+    for (const node of nodes) {
+      const before = node.nodeValue || "";
+      const after = maskText(before, floor);
+      if (after !== before) {
+        changed.push([node, before]);
+        node.nodeValue = after;
+      }
+    }
+    return changed;
+  }
+
+  function applyMask(unit, r) {
     if (!r || !r.masked) return;
-    const textEl = ownQuery(article, '[data-testid="tweetText"]');
+    const textEl = ownQuery(unit, '[data-testid="tweetText"]');
     if (!textEl) return;
-    if (textEl.dataset.maggotMasked === "1") return;
-    if (r.masked === (textEl.textContent || "").trim()) return; // 没变化就别动 DOM
-    const original = textEl.innerHTML;
-    textEl.dataset.maggotOriginal = original;
-    textEl.dataset.maggotMasked = "1";
-    textEl.textContent = r.masked;
+    if (MASK_STATE.has(textEl)) return; // 已经处理过（不管有没有真的打码）
+    // 用和 maskText 同一个来源比较：正文纯文本没变化就别动 DOM
+    const plain = textEl.innerText || textEl.textContent || "";
+    if (r.masked === plain || r.masked === plain.trim()) {
+      MASK_STATE.set(textEl, []);
+      return;
+    }
+
+    const changed = maskTextNodes(textEl, r.maskFloor);
+    MASK_STATE.set(textEl, changed);
+    if (!changed.length) return;
 
     const row = document.createElement("div");
     row.className = "maggot-mask-row";
     const btn = document.createElement("button");
     btn.className = "maggot-mask-btn";
     btn.textContent = "显示原文";
+    let hidden = true;
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const masked = textEl.dataset.maggotMasked === "1";
-      if (masked) {
-        textEl.innerHTML = textEl.dataset.maggotOriginal || "";
-        textEl.dataset.maggotMasked = "0";
-        btn.textContent = "还原脱敏";
-      } else {
-        textEl.textContent = r.masked;
-        textEl.dataset.maggotMasked = "1";
-        btn.textContent = "显示原文";
+      for (const [node, before] of changed) {
+        node.nodeValue = hidden ? before : maskText(before, r.maskFloor);
       }
+      hidden = !hidden;
+      btn.textContent = hidden ? "显示原文" : "还原脱敏";
     });
     row.appendChild(btn);
     (textEl.parentElement || textEl).appendChild(row);
@@ -725,7 +781,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const name = ownQuery(article, '[data-testid="User-Name"]');
     if (!name) return null;
     const row = name.parentElement;
-    if (!row || row.closest("article") !== article) return null;
+    if (!row || unitOf(row) !== article) return null;
     return row;
   }
 
@@ -899,6 +955,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       locked,
       level: bestLex >= 4.5 ? "高" : bestLex >= 3.0 ? "中" : "低",
       masked,
+      maskFloor: flagged ? MASK_MIN_WEIGHT_FLAGGED : MASK_MIN_WEIGHT,
       source: "local",
     };
   }
@@ -908,6 +965,28 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // 但只要这条被判成有问题（分数 ≥ 2），就连带打掉——用户明确要求「跨出也屏蔽」。
   const MASK_MIN_WEIGHT = 2.0;
   const MASK_MIN_WEIGHT_FLAGGED = 1.0;
+
+  // 链接不脱敏：URL 里的字母组合不该被打成星号
+  const URL_RE =
+    /(?:https?:\/\/|www\.)[^\s<>"'）)】\]]+|[\w.-]+\.(?:com|io|org|net|co|me|app|dev|xyz|top|cc|tv|info|link|page|site|cn|gg|so|to|fun|live|pro)(?:\/[^\s<>"'）)】\]]*)?/gi;
+
+  function urlSpans(text) {
+    const out = [];
+    URL_RE.lastIndex = 0;
+    let m;
+    while ((m = URL_RE.exec(text)) !== null) {
+      if (!m[0].length) {
+        URL_RE.lastIndex += 1;
+        continue;
+      }
+      out.push([m.index, m.index + m[0].length]);
+    }
+    return out;
+  }
+
+  function overlaps(ranges, spans) {
+    return ranges.some(([start, end]) => spans.some(([s, e]) => start < e && end > s));
+  }
 
   function maskText(text, minWeight) {
     if (!text) return text;
@@ -943,9 +1022,13 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       }
     }
     if (!found.length) return text;
-    found.sort((a, b) => a[0] - b[0]);
+    // 链接整段跳过：URL 里不该出现星号
+    const urls = urlSpans(text);
+    const usable = urls.length ? found.filter((range) => !overlaps([range], urls)) : found;
+    if (!usable.length) return text;
+    usable.sort((a, b) => a[0] - b[0]);
     const merged = [];
-    for (const [start, end] of found) {
+    for (const [start, end] of usable) {
       const last = merged[merged.length - 1];
       if (last && start <= last[1]) last[1] = Math.max(last[1], end);
       else merged.push([start, end]);
@@ -966,7 +1049,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     return scoreText(text);
   };
 
-  function queueScore(article, key, text) {    if (!key || !text) return;
+  function queueScore(unit, key, text) {
+    if (!key || !text) return;
     let r = scoreCache.get(key);
     if (!r) {
       try {
@@ -976,7 +1060,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       }
       scoreCache.set(key, r);
     }
-    decorate(article, r);
+    decorate(unit, r);
   }
 
   // ———————— 上报 ————————

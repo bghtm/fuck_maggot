@@ -1185,7 +1185,7 @@ MOCK_PAGE = r"""<!doctype html>
           <span class="dot">·</span>
           <a href="/quoted/status/1900000000000000005"><time datetime="2026-11-30T23:00:00Z">11月30日</time></a>
         </div>
-        <div data-testid="tweetText">今天是跨性别纪念日 所有人默哀30秒 降半屏</div>
+        <div data-testid="tweetText">跨畜就是该阉，去死</div>
       </div>
     </div>
   </article>
@@ -1211,6 +1211,18 @@ MOCK_PAGE = r"""<!doctype html>
         <a href="/misgender/status/1900000000000000007"><time datetime="2026-12-01T00:40:00Z">5小时</time></a>
       </div>
       <div data-testid="tweetText">你就是个男的，别装了</div>
+    </div>
+  </article>
+
+  <article data-testid="tweet">
+    <div class="av"></div>
+    <div class="main">
+      <div class="head">
+        <a href="/linker" data-testid="User-Name"><span class="name">带链接的</span><span class="handle">@linker</span></a>
+        <span class="dot">·</span>
+        <a href="/linker/status/1900000000000000008"><time datetime="2026-12-01T00:45:00Z">5小时</time></a>
+      </div>
+      <div data-testid="tweetText">你是在找 <a href="https://bghtm.github.io/guichu/#/work/gc08">https://bghtm.github.io/guichu/#/work/gc08</a> 吧，跨畜</div>
     </div>
   </article>
 

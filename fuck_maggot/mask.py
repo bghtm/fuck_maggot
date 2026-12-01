@@ -19,6 +19,14 @@ MASK_CHAR = "*"
 # 太弱的词不值得打码（`跨出`、`nt` 这种），否则正常文本会被打出一堆星号
 MASK_MIN_WEIGHT = 2.0
 
+# 链接不脱敏：URL 里的字母组合不该被打成星号
+URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>\"'）)】\]]+", re.IGNORECASE)
+BARE_DOMAIN_RE = re.compile(
+    r"[\w.-]+\.(?:com|io|org|net|co|me|app|dev|xyz|top|cc|tv|info|link|page|site|cn|gg|so|to|fun|live|pro)"
+    r"(?:/[^\s<>\"'）)】\]]*)?",
+    re.IGNORECASE,
+)
+
 
 def _loose(pattern: str) -> re.Pattern | None:
     """中文词中间允许插入分隔符：跨 畜 / 跨.畜 / 跨*畜 都算同一个词。"""
@@ -56,6 +64,14 @@ def _patterns_for(entry: Entry) -> list[re.Pattern]:
     return out
 
 
+def url_spans(text: str) -> list[tuple[int, int]]:
+    """链接的位置。链接整段不脱敏——URL 里的字母组合不该被打成星号。"""
+    out: list[tuple[int, int]] = []
+    for rx in (URL_RE, BARE_DOMAIN_RE):
+        out.extend((m.start(), m.end()) for m in rx.finditer(text) if m.end() > m.start())
+    return _merge(out)
+
+
 def spans(text: str, entries: list[Entry]) -> list[tuple[int, int]]:
     found: list[tuple[int, int]] = []
     for entry in entries:
@@ -65,6 +81,13 @@ def spans(text: str, entries: list[Entry]) -> list[tuple[int, int]]:
             for match in rx.finditer(text):
                 if match.end() > match.start():
                     found.append((match.start(), match.end()))
+    links = url_spans(text)
+    if links:
+        found = [
+            (start, end)
+            for start, end in found
+            if not any(start < link_end and end > link_start for link_start, link_end in links)
+        ]
     return _merge(found)
 
 
