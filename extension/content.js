@@ -136,7 +136,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '1.7.0';
+  const SCRIPT_VERSION = '1.8.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -803,30 +803,43 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     (textEl.parentElement || textEl).appendChild(row);
   }
 
-  // 胶囊挂在哪一行：用这条卡片**自己的** User-Name 所在行。
-  // 不能用 time —— 帖子详情页里外层推文的头部没有 <time>（时间是纯文本），
-  // 拿 time 会抓到引用块里的那个，胶囊就贴到引用上了。
-  function holderFor(article) {
+  // 胶囊挂在哪儿：依次尝试三种锚点，全失败才放弃。
+  //   1. 本条自己的 User-Name 所在行（最常见，位置也最对）
+  //   2. 本条自己的 <time> 所在行（详情页主楼头部可能没有 User-Name）
+  //   3. 正文前面（保底：至少看得见）
+  // 之前只认 User-Name，X 一改结构就整条没标记 —— 这就是「扫到 3 条、0 个胶囊」。
+  function mountPoint(unit) {
     const name =
-      ownQuery(article, '[data-testid="User-Name"]') ||
-      article.querySelector('[data-testid="User-Name"]');
-    if (!name) return null;
-    const row = name.parentElement;
-    if (!row) return null;
-    // 正常情况下这一行属于本条卡片；万一是被误标出来的单元，也照挂不误
-    if (unitOf(row) !== article && unitOf(row) !== unitOf(article)) return null;
-    return row;
+      ownQuery(unit, '[data-testid="User-Name"]') ||
+      unit.querySelector('[data-testid="User-Name"]');
+    if (name && name.parentElement) {
+      return { parent: name.parentElement, before: null };
+    }
+    const time = ownTime(unit) || unit.querySelector("time");
+    if (time) {
+      const anchor = time.closest("a") || time;
+      if (anchor.parentElement) return { parent: anchor.parentElement, before: null };
+    }
+    const text =
+      ownQuery(unit, '[data-testid="tweetText"]') ||
+      unit.querySelector('[data-testid="tweetText"]');
+    if (text && text.parentElement) {
+      return { parent: text.parentElement, before: text };
+    }
+    return null;
   }
 
-  function decorate(article, r) {
-    if (!article || !r) return;
+  function decorate(unit, r) {
+    if (!unit || !r) return;
     ensureStyle();
-    if (ownQuery(article, ".maggot-badge")) return;
-    const holder = holderFor(article);
-    if (!holder) return;
-    holder.appendChild(badgeFor(r));
+    if (ownQuery(unit, ".maggot-badge")) return;
+    const mount = mountPoint(unit);
+    if (!mount) return;
+    const badge = badgeFor(r);
+    if (mount.before) mount.parent.insertBefore(badge, mount.before);
+    else mount.parent.appendChild(badge);
     if (r.score > 0) badged += 1;
-    applyMask(article, r);
+    applyMask(unit, r);
   }
 
   // ———————— 本地判定引擎（脱机，不依赖本机软件）————————
@@ -1172,6 +1185,36 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   let diagAt = 0;
   let errAt = 0;
+
+  // 页面上有卡片却一个胶囊都没画出来时，把每条卡片的关键信息打出来，
+  // 用户复制这一行就能定位（比截图快得多）
+  function diagnose() {
+    const rows = [];
+    for (const unit of Array.from(document.querySelectorAll("article")).slice(0, 3)) {
+      const text = textOf(unit).trim();
+      let score = "n/a";
+      let err = "";
+      if (text) {
+        try {
+          score = scoreText(text).score;
+        } catch (e) {
+          err = String((e && e.message) || e);
+        }
+      }
+      rows.push({
+        ownTexts: ownQueryAll(unit, '[data-testid="tweetText"]').length,
+        allTexts: unit.querySelectorAll('[data-testid="tweetText"]').length,
+        textLen: text.length,
+        name: !!unit.querySelector('[data-testid="User-Name"]'),
+        mount: !!mountPoint(unit),
+        units: unit.querySelectorAll("[data-maggot-unit]").length,
+        score,
+        err,
+      });
+    }
+    console.warn("[maggot] 诊断：" + JSON.stringify(rows));
+  }
+
   function tick() {
     // 注意：auto 只管「要不要往软件送」，不能管「要不要标记」。
     // 以前 auto=false 就直接 return，结果关掉自动同步 = 连胶囊都没了。
@@ -1182,7 +1225,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       // 一张卡出错不该拖垮整轮
       if (Date.now() - errAt > 30000) {
         errAt = Date.now();
-        console.error('[maggot] 扫描出错：', e);
+        console.error("[maggot] 扫描出错：", e);
       }
     }
     if (auto) flushNow();
@@ -1190,14 +1233,12 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     // 在控制台打一次，方便把原因发出来（每 30 秒最多一次）
     const now = Date.now();
     if (now - diagAt > 30000) {
-      const articles = document.querySelectorAll('article').length;
-      const badges = document.querySelectorAll('.maggot-badge').length;
+      const articles = document.querySelectorAll("article").length;
+      const badges = document.querySelectorAll(".maggot-badge").length;
       if (articles > 0 && badges === 0) {
         diagAt = now;
-        console.warn(
-          `[maggot] 扫描到 ${articles} 条卡片但没有画出任何胶囊。` +
-            `可能是 X 的 DOM 变了，请把这个警告截图发出来。`
-        );
+        console.warn(`[maggot] 扫描到 ${articles} 条卡片但没有画出任何胶囊。`);
+        diagnose();
       }
     }
   }

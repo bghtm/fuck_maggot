@@ -1244,6 +1244,17 @@ MOCK_PAGE = r"""<!doctype html>
     <div class="av"></div>
     <div class="main">
       <div class="head">
+        <span class="dot">·</span>
+        <a href="/noname/status/1900000000000000010"><time datetime="2026-12-01T00:55:00Z">5小时</time></a>
+      </div>
+      <div data-testid="tweetText">没有用户名元素的老结构，跨畜</div>
+    </div>
+  </article>
+
+  <article data-testid="tweet">
+    <div class="av"></div>
+    <div class="main">
+      <div class="head">
         <a href="/nice" data-testid="User-Name"><span class="name">好人</span><span class="handle">@nice</span></a>
         <span class="dot">·</span>
         <a href="/nice/status/1900000000000000003"><time datetime="2026-12-01T01:00:00Z">4小时</time></a>
