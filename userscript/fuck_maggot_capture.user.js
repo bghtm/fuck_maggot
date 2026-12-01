@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         蛆除打辱 · 采集器（自动上报）
 // @namespace    fuck_maggot
-// @version      1.3.0
+// @version      1.4.0
 // @description  只读页面，把通知/回复自动送到本地软件。不发任何写请求，不碰 cookie。
 // @author       you
 // @match        https://x.com/*
@@ -37,7 +37,7 @@
   const PANEL_ID = 'fuck-maggot-panel';
 // ==MAGGOT-LEXICON-START==
 // 这段由 tools/gen_js_lexicon.py 自动生成，别手改；改词表后重跑它。
-// 共 85 条
+// 共 92 条
 const LEXICON = [
   {"i":"zh.kuachu","c":"transphobia","t":"harassment","k":"substring","p":"跨畜","w":5.0,"l":"顺蛆"},
   {"i":"zh.kuachu.div","c":"transphobia","t":"harassment","k":"regex","p":"跨\\s*[÷➗／/]","w":4.0,"l":"顺蛆"},
@@ -65,6 +65,13 @@ const LEXICON = [
   {"i":"slur.zhizhang","c":"slur","t":"harassment","k":"substring","p":"智障","w":2.5,"l":"仇恨"},
   {"i":"slur.naotan","c":"slur","t":"harassment","k":"substring","p":"脑瘫","w":2.0,"l":"仇恨"},
   {"i":"slur.nt","c":"slur","t":"harassment","k":"word","p":"nt","w":1.8,"l":"仇恨"},
+  {"i":"slur.yegou","c":"slur","t":"harassment","k":"substring","p":"野狗","w":2.5,"l":"仇恨"},
+  {"i":"slur.fenggou","c":"slur","t":"harassment","k":"substring","p":"疯狗","w":2.5,"l":"仇恨"},
+  {"i":"slur.jiangou","c":"slur","t":"harassment","k":"substring","p":"贱狗","w":3.0,"l":"仇恨"},
+  {"i":"slur.goudongxi","c":"slur","t":"harassment","k":"substring","p":"狗东西","w":3.0,"l":"仇恨"},
+  {"i":"slur.chusheng","c":"slur","t":"harassment","k":"substring","p":"畜生","w":3.0,"l":"仇恨"},
+  {"i":"slur.chishi","c":"slur","t":"harassment","k":"regex","p":"(?:去)?吃\\s*屎","w":3.0,"l":"仇恨"},
+  {"i":"slur.keyao","c":"slur","t":"harassment","k":"regex","p":"(?:磕|嗑)\\s*药","w":2.5,"l":"仇恨"},
   {"i":"en.tranny","c":"slur","t":"harassment","k":"word","p":"tranny","w":5.0,"l":"仇恨"},
   {"i":"en.faggot","c":"slur","t":"harassment","k":"word","p":"faggot","w":5.0,"l":"仇恨"},
   {"i":"en.troon","c":"slur","t":"harassment","k":"word","p":"troon","w":4.5,"l":"仇恨"},
@@ -132,7 +139,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   // 版本号直接读油猴的 @version，免得面板上写的和实际装的对不上
   const SCRIPT_VERSION =
-    (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '1.3.0';
+    (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '1.4.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 

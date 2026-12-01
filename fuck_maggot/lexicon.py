@@ -129,6 +129,22 @@ DEFAULT_ENTRIES: list[dict] = [
      "pattern": "脑瘫", "weight": 2.0, "note": "同上"},
     {"id": "slur.nt", "category": "slur", "tier": "harassment", "kind": "word",
      "pattern": "nt", "weight": 1.8, "note": "脑瘫缩写；Windows NT 也会命中，所以给低权重"},
+    # 动物化 / 秽物类辱骂
+    {"id": "slur.yegou", "category": "slur", "tier": "harassment", "kind": "substring",
+     "pattern": "野狗", "weight": 2.5, "note": "动物化辱骂；字面意思（野狗咬人）也会命中，权重留余量"},
+    {"id": "slur.fenggou", "category": "slur", "tier": "harassment", "kind": "substring",
+     "pattern": "疯狗", "weight": 2.5, "note": "同上"},
+    {"id": "slur.jiangou", "category": "slur", "tier": "harassment", "kind": "substring",
+     "pattern": "贱狗", "weight": 3.0, "note": ""},
+    {"id": "slur.goudongxi", "category": "slur", "tier": "harassment", "kind": "substring",
+     "pattern": "狗东西", "weight": 3.0, "note": ""},
+    {"id": "slur.chusheng", "category": "slur", "tier": "harassment", "kind": "substring",
+     "pattern": "畜生", "weight": 3.0, "note": "动物化辱骂"},
+    {"id": "slur.chishi", "category": "slur", "tier": "harassment", "kind": "regex",
+     "pattern": "(?:去)?吃\\s*屎", "weight": 3.0, "note": "「去吃屎」「吃屎吧」"},
+    {"id": "slur.keyao", "category": "slur", "tier": "harassment", "kind": "regex",
+     "pattern": "(?:磕|嗑)\\s*药", "weight": 2.5,
+     "note": "常用来嘲讽 HRT；也可能指真的嗑药，权重留余量"},
 
     # —— 侮辱词（英文）——
     {"id": "en.tranny", "category": "slur", "tier": "harassment", "kind": "word",

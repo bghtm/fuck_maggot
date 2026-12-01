@@ -37,6 +37,27 @@ class ShippedLexiconTests(unittest.TestCase):
         for word in ("自恨跨", "truscum", "transmed"):
             self.assertNotIn(word, patterns, f"{word} 不应该还在词表里")
 
+    def test_animal_and_filth_insults(self):
+        """野狗 / 吃屎 / 磕药 这一类也要判。"""
+        cfg = load_config(REPO_ROOT)
+        entries, _ = load_for(cfg)
+        clf = Classifier(
+            entries, weights=cfg.weights, min_score_review=2.0, min_score_block=6.0
+        )
+        cases = {
+            "你这个野狗": "野狗",
+            "疯狗一样": "疯狗",
+            "你这种狗东西": "狗东西",
+            "畜生": "畜生",
+            "去吃屎吧": "吃屎",
+            "你又磕药了": "磕药",
+            "你又嗑药了": "嗑药",
+        }
+        for text, hint in cases.items():
+            verdict = clf.classify(Item(id="x", text=text, author=Author(id="u", screen_name="a")))
+            self.assertIn("仇恨", verdict.labels, f"{text}（{hint}）没命中")
+            self.assertGreaterEqual(verdict.score, 2.0, text)
+
     def test_misgendering_directed_at_someone(self):
         """「你是男的」这类误称要判，但自述「我是男的」不能被误杀。"""
         cfg = load_config(REPO_ROOT)
