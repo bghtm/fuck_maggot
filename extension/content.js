@@ -136,7 +136,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.0.0';
+  const SCRIPT_VERSION = '2.0.1';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -330,13 +330,33 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   function biliText(card) {
     const root = card.shadowRoot || card;
-    const box = deepQuery(root, BILI_TEXT);
-    return deepText(box || root);
+    const box =
+      deepQuery(root, "#content") ||
+      deepQuery(root, ".reply-content") ||
+      deepQuery(root, ".comment-content") ||
+      deepQuery(root, "bili-rich-text") ||
+      deepQuery(root, ".content");
+    const text = deepText(box || root);
+    if (text) return text;
+    // 兜底：整卡文本里去掉昵称那段（总比认不出来强）
+    const name = biliNameEl(card);
+    let whole = deepText(root);
+    if (name) {
+      const n = deepText(name);
+      if (n) whole = whole.split(n).join(" ");
+    }
+    return whole.replace(/\s+/g, " ").trim();
   }
 
   function biliNameEl(card) {
     const root = card.shadowRoot || card;
-    return deepQuery(root, BILI_NAME);
+    const direct = deepQuery(root, BILI_NAME);
+    if (direct && deepText(direct)) return direct;
+    // 兜底：space.bilibili.com 链接里文字非空的那个
+    for (const a of deepQueryAll(root, 'a[href*="space.bilibili.com"]')) {
+      if (deepText(a)) return a;
+    }
+    return direct;
   }
 
   function biliAuthor(card) {
@@ -633,7 +653,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     if (!status.id) return null;
     // 作者以推文链接里的 handle 为准（X 自己生成的，不会错），
     // DOM 里那个 User-Name 在通知卡片上可能指到别人
-    const handle = status.handle || author.screen_name;
+    const handle = status.handle || author.screen_name || author.name || "";
     if (me && handle && handle.toLowerCase() === me) {
       return null; // 自己的发言不收（服务端还会再挡一次）
     }
@@ -641,7 +661,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     if (isAd(article)) return null;
     const text = textOf(article).trim();
     if (!text) return null; // 没正文的（纯图片回复）不收，免得把父帖正文张冠李戴
-    if (!handle) return null;
+    // B站 没有 @handle，昵称也认不出来时也不该整条丢掉（用正文哈希兜底去重）
+    if (!handle && PLATFORM !== "bilibili") return null;
     return {
       id: status.id,
       platform: PLATFORM,
@@ -856,6 +877,38 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     return span;
   }
 
+  // shadow DOM 里的元素拿不到页面样式表，B站 只能内联样式
+  const INLINE = {
+    maggot: "display:inline-flex;align-items:center;gap:4px;margin-left:8px;vertical-align:middle;font:600 11px/1.55 system-ui,sans-serif;white-space:nowrap",
+    "m-score": "color:#e6e8eb;font-weight:700",
+    "m-chip": "padding:0 7px;border-radius:999px;font-weight:500",
+    "m-block": "background:rgba(229,72,77,.16);color:#ff8f92",
+    "m-review": "background:rgba(245,165,36,.16);color:#ffc466",
+    "m-safe": "background:rgba(59,165,93,.16);color:#7ee2a1",
+    "m-locked": "background:rgba(255,212,121,.16);color:#ffd479",
+    "m-shun": "background:rgba(255,140,90,.10);color:#ff9d6e",
+    "m-laobao": "background:rgba(59,130,246,.10);color:#93c0ff",
+    "m-zihen": "background:rgba(160,110,240,.10);color:#c9a6ff",
+    "m-fen": "background:rgba(245,165,36,.10);color:#ffc466",
+    "m-chou": "background:rgba(229,72,77,.10);color:#ff9ea1",
+  };
+
+  function styleBadge(el) {
+    const decl = (node) => {
+      const classes = String(node.className || "").split(/\s+/).filter(Boolean);
+      const parts = [];
+      if (classes.includes("maggot-badge")) parts.push(INLINE.maggot);
+      for (const c of classes) {
+        if (c !== "maggot-badge") parts.push(INLINE[c] || "");
+      }
+      return parts.filter(Boolean).join(";");
+    };
+    el.setAttribute("style", decl(el));
+    for (const child of el.querySelectorAll("*")) {
+      child.setAttribute("style", decl(child));
+    }
+  }
+
   function badgeFor(r) {
     const el = document.createElement("span");
     el.className = "maggot-badge";
@@ -863,6 +916,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     if (!r || r.score <= 0) {
       el.appendChild(chip("安全", "m-safe"));
       el.title = "蛆虫扫地机：没有命中任何敏感词";
+      if (PLATFORM === "bilibili") styleBadge(el);
       return el;
     }
 
@@ -881,6 +935,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     if (r.locked) el.appendChild(chip("不可忽略", "m-locked"));
 
     el.title = `蛆虫扫地机：${r.score} 分${r.locked ? "（不可忽略）" : ""}`;
+    if (PLATFORM === "bilibili") styleBadge(el);
     return el;
   }
 
@@ -962,11 +1017,13 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   function mountPoint(unit) {
     if (PLATFORM === "bilibili") {
       const nameEl = biliNameEl(unit);
-      if (nameEl) {
-        // 名字所在的横排；没有就挂名字后面
-        return { parent: nameEl.parentElement || nameEl, before: null };
+      if (nameEl && nameEl.parentElement) {
+        return { parent: nameEl.parentElement, before: null };
       }
-      const box = deepQuery(unit.shadowRoot || unit, ".reply-content, #content");
+      if (nameEl) return { parent: nameEl, before: null };
+      const box =
+        deepQuery(unit.shadowRoot || unit, "#content") ||
+        deepQuery(unit.shadowRoot || unit, ".reply-content");
       if (box && box.parentElement) return { parent: box.parentElement, before: box };
       return null;
     }
@@ -1362,6 +1419,36 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // 页面上有卡片却一个胶囊都没画出来时，把每条卡片的关键信息打出来，
   // 用户复制这一行就能定位（比截图快得多）
   function diagnose() {
+    if (PLATFORM === "bilibili") {
+      const all = collectUnits();
+      const rows = all.slice(0, 4).map((card) => {
+        const t = textOf(card);
+        let score = "n/a";
+        let err = "";
+        if (t) {
+          try {
+            score = scoreText(t).score;
+          } catch (e) {
+            err = String((e && e.message) || e);
+          }
+        }
+        return {
+          tag: (card.tagName || "").toLowerCase(),
+          textLen: t.length,
+          name: !!biliNameEl(card),
+          id: biliId(card) || "(无)",
+          mount: !!mountPoint(card),
+          badge: !!(card.shadowRoot && card.shadowRoot.querySelector(".maggot-badge")),
+          score,
+          err,
+        };
+      });
+      console.warn(
+        "[maggot] B站诊断：" +
+          JSON.stringify({ path: location.pathname, cards: all.length, samples: rows })
+      );
+      return;
+    }
     const counts = {
       path: location.pathname,
       article: document.querySelectorAll("article").length,
