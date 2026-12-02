@@ -647,6 +647,15 @@ note = "嘲讽「理性中立客观」"
 
 # —— 反华扣帽（nationalist_slur）——
 [[entry]]
+id = "nat.bupanguo"
+category = "nationalist_slur"
+tier = "harassment"
+kind = "regex"
+pattern = "(?:只要)?不(?:叛国|反华|繁华|辱华|卖国|恨国|反共|反中|辱国|反政府)(?:就行|就好|就成|就没事|就可以了|就行了|就够了)"
+weight = 3.0
+note = "「只要不叛国就行」这类底线话术：把爱国降格成唯一标准，顺带把有意见的人打成叛国。繁华 = 反华的拼音错别字，一起收。"
+
+[[entry]]
 id = "nat.hanjian"
 category = "nationalist_slur"
 tier = "harassment"

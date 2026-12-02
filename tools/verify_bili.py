@@ -152,6 +152,11 @@ def main() -> int:
         if not r.get("badge"):
             fails.append(f"{tag}：没有胶囊")
 
+    # 词表要在扩展里同样生效：「只要不叛国就行」必须打上粉蛆
+    for r in rows:
+        if "叛国" in (r.get("text") or "") and "粉蛆" not in (r.get("badge") or ""):
+            fails.append(f"{r.get('name')}：底线话术没打上粉蛆（胶囊是「{r.get('badge')}」）")
+
     print(f"卡片 {len(rows)} 条，失败 {len(fails)} 项")
     for r in rows:
         kind = "楼中楼" if r.get("kind") == "bili-comment-reply-renderer" else "顶层"

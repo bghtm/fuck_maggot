@@ -35,7 +35,7 @@
   const PANEL_ID = 'fuck-maggot-panel';
 // ==MAGGOT-LEXICON-START==
 // 这段由 tools/gen_js_lexicon.py 自动生成，别手改；改词表后重跑它。
-// 共 92 条（来源：lexicon.toml 或内置默认）
+// 共 93 条（来源：lexicon.toml 或内置默认）
 const LEXICON = [
   {"i":"zh.kuachu","c":"transphobia","t":"harassment","k":"substring","p":"跨畜","w":5.0,"l":"顺蛆"},
   {"i":"zh.kuachu.div","c":"transphobia","t":"harassment","k":"regex","p":"跨\\s*[÷➗／/]","w":4.0,"l":"顺蛆"},
@@ -109,6 +109,7 @@ const LEXICON = [
   {"i":"nat.gongzhi","c":"nationalism","t":"opinion","k":"substring","p":"公知","w":2.0,"l":"粉蛆"},
   {"i":"nat.baizuo","c":"nationalism","t":"opinion","k":"substring","p":"白左","w":2.0,"l":"粉蛆"},
   {"i":"nat.lizhongke","c":"nationalism","t":"opinion","k":"substring","p":"理中客","w":2.0,"l":"粉蛆"},
+  {"i":"nat.bupanguo","c":"nationalist_slur","t":"harassment","k":"regex","p":"(?:只要)?不(?:叛国|反华|繁华|辱华|卖国|恨国|反共|反中|辱国|反政府)(?:就行|就好|就成|就没事|就可以了|就行了|就够了)","w":3.0,"l":"粉蛆"},
   {"i":"nat.hanjian","c":"nationalist_slur","t":"harassment","k":"substring","p":"汉奸","w":3.5,"l":"粉蛆"},
   {"i":"nat.maiguozei","c":"nationalist_slur","t":"harassment","k":"substring","p":"卖国贼","w":3.5,"l":"粉蛆"},
   {"i":"nat.zhiren","c":"nationalist_slur","t":"harassment","k":"substring","p":"殖人","w":3.5,"l":"粉蛆"},
@@ -136,7 +137,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.0.3';
+  const SCRIPT_VERSION = '2.0.4';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -1103,23 +1104,22 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   // 胶囊挂在哪儿：依次尝试三种锚点，全失败才放弃。
-  //   1. 本条自己的 User-Name 所在行（最常见，位置也最对）
+  //   1. 昵称**右边**（用户要求的位置：跟着名字走，不另起一行）
   //   2. 本条自己的 <time> 所在行（详情页主楼头部可能没有 User-Name）
   //   3. 正文前面（保底：至少看得见）
   // 之前只认 User-Name，X 一改结构就整条没标记 —— 这就是「扫到 3 条、0 个胶囊」。
   function mountPoint(unit) {
     if (PLATFORM === "bilibili") {
-      // 1. 正文块（#content）前面 —— 位置最稳，不会被头部 flex 布局挤走
+      // 1. 昵称右边：插在昵称元素后面（`before: nameEl.nextSibling` 就是「紧跟其后」）。
+      //    不能插进昵称那个 <a> 里面 —— 那样胶囊变成链接的一部分，点一下就跳走了。
+      const nameEl = biliNameEl(unit);
+      if (nameEl && nameEl.parentNode) {
+        return { parent: nameEl.parentNode, before: nameEl.nextSibling };
+      }
+      // 2. 没有昵称才退到正文块（#content）前面
       const view = biliContentView(unit);
       // parentNode：见上面 applyMask 里的说明，#content 可能直接挂在 shadow root 上
       if (view && view.parentNode) return { parent: view.parentNode, before: view };
-      // 2. 昵称那一行的父级（#header 里）—— 但不能插进 <a> 里，
-      //    那样胶囊会变成链接的一部分，点一下就跳走了
-      const nameEl = biliNameEl(unit);
-      if (nameEl) {
-        const at = nameEl.parentElement || nameEl.parentNode;
-        if (at && at.tagName !== "A") return { parent: at, before: null };
-      }
       // 3. 兜底：直接挂到卡片自己的 shadow root 里
       const cardRoot = unit.shadowRoot;
       if (cardRoot) return { parent: cardRoot, before: null };
@@ -1129,7 +1129,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       ownQuery(unit, '[data-testid="User-Name"]') ||
       unit.querySelector('[data-testid="User-Name"]');
     if (name && name.parentElement) {
-      return { parent: name.parentElement, before: null };
+      // 紧跟昵称后面，而不是甩到整行最右（那样名字长的时候胶囊会飘很远）
+      return { parent: name.parentElement, before: name.nextSibling };
     }
     const time = ownTime(unit) || unit.querySelector("time");
     if (time) {
@@ -2171,8 +2172,11 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     }).observe(document.documentElement, { childList: true, subtree: true });
 
     // 兜底轮询：有些新通知不触发 mutation（或者被虚拟列表复用节点）
+    // ★ 这条不能受 auto 管：auto 只是「要不要往软件送」，关掉自动同步也必须继续标记。
+    //   以前写的是 `if (auto && !document.hidden)`，于是关掉自动同步后
+    //   只有 DOM 变动才会补标记 —— 测的时候就表现为「卡片出来了、一个胶囊都没有」。
     setInterval(() => {
-      if (auto && !document.hidden) tick();
+      if (!document.hidden) tick();
     }, 5000);
   }
 

@@ -136,6 +136,9 @@ BILI_MOCK = """<!doctype html>
     '2026-12-01 09:00:00', '//i0.hdslb.com/bfs/face/nice.jpg'));
   feed.appendChild(makeThread('误称哥', '9529', ['你就是个男的，别装了'], '1900003',
     '2026-12-01 10:00:00', '//i0.hdslb.com/bfs/face/x.jpg'));
+  feed.appendChild(makeThread('底线哥', '9532', ['只要不叛国就行，别的都好说'], '1900004',
+    '2026-12-01 12:00:00', '//i0.hdslb.com/bfs/face/line.jpg',
+    [['楼中楼复读', '9533', ['不反华就行'], '1900013']]));
 })();
 </script>
 </body></html>

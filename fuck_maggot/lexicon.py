@@ -241,6 +241,12 @@ DEFAULT_ENTRIES: list[dict] = [
 
     # —— 反华扣帽（tier = harassment：骂人用，能叠加；标签打「粉蛆」）——
     # 这些是民族主义者骂异见者的词。单条 3 分上下，够进队列，不够直接拉黑。
+    {"id": "nat.bupanguo", "category": "nationalist_slur", "tier": "harassment", "kind": "regex",
+     "pattern": "(?:只要)?不(?:叛国|反华|繁华|辱华|卖国|恨国|反共|反中|辱国|反政府)"
+                "(?:就行|就好|就成|就没事|就可以了|就行了|就够了)",
+     "weight": 3.0,
+     "note": "「只要不叛国就行」这类底线话术：把爱国降格成唯一标准，"
+             "顺带把有意见的人打成叛国。繁华 = 反华的拼音错别字，一起收。"},
     {"id": "nat.hanjian", "category": "nationalist_slur", "tier": "harassment", "kind": "substring",
      "pattern": "汉奸", "weight": 3.5, "note": "历史语境里也常见"},
     {"id": "nat.maiguozei", "category": "nationalist_slur", "tier": "harassment", "kind": "substring",

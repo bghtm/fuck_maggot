@@ -458,6 +458,25 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(verdict.labels, ["粉蛆"])
         self.assertEqual(verdict.harassment, 0.0)
 
+    def test_just_dont_betray_the_country_is_pink(self):
+        """「只要不叛国就行」这类底线话术 —— 把爱国降成唯一标准，标签打粉蛆。"""
+        for text in (
+            "不叛国就行",
+            "只要不叛国就行",
+            "不反华就行吧",
+            "不繁华就行",          # 反华的拼音错别字
+            "只要不辱华就可以了",
+            "不卖国就成",
+        ):
+            verdict = self.clf.classify(make_item(text))
+            self.assertIn("粉蛆", verdict.labels, text)
+            self.assertGreaterEqual(verdict.score, 2.0, text)
+
+    def test_bottom_line_phrase_needs_the_tail(self):
+        """光有「叛国」这两个字不算 —— 得是「不 X 就行」那个句式。"""
+        verdict = self.clf.classify(make_item("叛国罪的量刑挺重的"))
+        self.assertNotIn("粉蛆", verdict.labels)
+
     def test_antitrans_slur_is_shun(self):
         """反跨辱骂 → 顺蛆（不再额外叠仇恨）。"""
         verdict = self.clf.classify(make_item("跨畜"))
