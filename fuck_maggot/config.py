@@ -67,6 +67,12 @@ class Config:
     lexicon_path: Path
     lexicon_custom: Path = Path("lexicon.custom.toml")
     timezone: str = "Asia/Shanghai"
+
+    def cookies_path_for(self, platform: str = "x") -> Path:
+        """每个平台一个 cookie 文件。推特沿用原来的 cookies.json（不动老用户）。"""
+        if platform and platform != "x":
+            return self.cookies_path.with_name(f"cookies_{platform}.json")
+        return self.cookies_path
     lookback_days: int = 7
     max_items: int = 500
     rules: Rules = field(default_factory=Rules)

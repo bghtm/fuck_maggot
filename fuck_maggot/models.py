@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from . import platforms
 from .util import iso, parse_dt, short_hash
 
 
@@ -98,6 +99,7 @@ class Item:
     in_reply_to: str = ""
     reply_to: str = ""
     lang: str = ""
+    platform: str = "x"
     raw: dict = field(default_factory=dict)
 
     @classmethod
@@ -132,7 +134,10 @@ class Item:
         )
         item_id = d.get("id_str") or d.get("id") or d.get("tweet_id") or d.get("rest_id") or ""
         url = d.get("url") or d.get("permalink") or d.get("link") or ""
-        if not url and author.screen_name and item_id:
+        platform = platforms.normalize(d.get("platform") or d.get("site") or "")
+        if not d.get("platform") and not d.get("site"):
+            platform = platforms.guess_from_url(url)
+        if not url and author.screen_name and item_id and platform == "x":
             url = f"https://x.com/{author.screen_name}/status/{item_id}"
         return cls(
             id=str(item_id),
@@ -144,15 +149,22 @@ class Item:
             in_reply_to=str(d.get("in_reply_to_status_id_str") or d.get("in_reply_to") or ""),
             reply_to=str(d.get("reply_to") or d.get("replying_to") or d.get("reply_to_handles") or ""),
             lang=str(d.get("lang") or ""),
+            platform=platform,
             raw=d.get("raw") or d,
         )
 
     @property
     def key(self) -> str:
-        """去重主键：有推文 id 用 id，没有就用 作者+正文 的哈希。"""
+        """去重主键。
+
+        推特沿用裸 id（老库里的记录不能动）；其它平台加 `bilibili:` 前缀，
+        否则 B 站的 rpid 和推文 id 都是数字，早晚撞在一起。
+        """
         if self.id:
-            return self.id
-        return short_hash(f"{self.author.id}|{self.author.screen_name}|{self.text}")
+            base = self.id
+        else:
+            base = short_hash(f"{self.author.id}|{self.author.screen_name}|{self.text}")
+        return base if self.platform == "x" else f"{self.platform}:{base}"
 
     def to_row(self) -> dict:
         return {
@@ -165,4 +177,5 @@ class Item:
             "url": self.url,
             "reply_to": self.reply_to,
             "lang": self.lang,
+            "platform": self.platform,
         }

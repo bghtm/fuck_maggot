@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS items (
     created_at  TEXT DEFAULT '',
     url         TEXT DEFAULT '',
     lang        TEXT DEFAULT '',
+    platform    TEXT DEFAULT 'x',
     reply_to    TEXT DEFAULT '',
     imported_at TEXT DEFAULT '',
     score       REAL DEFAULT 0,
@@ -64,6 +65,7 @@ CREATE TABLE IF NOT EXISTS items (
 CREATE INDEX IF NOT EXISTS idx_items_score  ON items(score DESC);
 CREATE INDEX IF NOT EXISTS idx_items_author ON items(author_id);
 CREATE INDEX IF NOT EXISTS idx_items_status ON items(status);
+CREATE INDEX IF NOT EXISTS idx_items_platform ON items(platform);
 
 CREATE TABLE IF NOT EXISTS actions (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -97,13 +99,14 @@ CREATE TABLE IF NOT EXISTS archive (
 );
 """
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 
 # /xxx/status/123 —— 有它才是真推文；没有的条目作者多半是猜出来的
 _STATUS_URL = re.compile(r"/status/\d+", re.IGNORECASE)
 
 # 老库升级：只加列，不动数据
 MIGRATIONS: list[tuple[str, str, str]] = [
+    ("items", "platform", "TEXT DEFAULT 'x'"),
     ("items", "reply_to", "TEXT DEFAULT ''"),
     ("items", "labels", "TEXT DEFAULT ''"),
     ("items", "locked", "INTEGER DEFAULT 0"),
@@ -260,9 +263,9 @@ class Store:
         cur = self.conn.execute(
             """
             INSERT OR IGNORE INTO items
-                (id, kind, author_id, screen_name, text, created_at, url, lang, reply_to,
-                 imported_at, raw)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, kind, author_id, screen_name, text, created_at, url, lang, platform,
+                 reply_to, imported_at, raw)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 row["id"],
@@ -273,6 +276,7 @@ class Store:
                 row["created_at"],
                 row["url"],
                 row["lang"],
+                row["platform"],
                 row["reply_to"],
                 iso(now_utc()),
                 json.dumps(item.raw, ensure_ascii=False)[:8000],
@@ -365,8 +369,9 @@ class Store:
         statuses: tuple[str, ...] = ("new", "kept"),
         min_score: float = 0.0,
         limit: int = 300,
+        platform: str = "",
     ) -> list[sqlite3.Row]:
-        """给界面用的宽查询：按状态取，分数降序。"""
+        """给界面用的宽查询：按状态取，分数降序。platform 空 = 全部平台。"""
         if not statuses:
             return []
         placeholders = ",".join("?" for _ in statuses)
@@ -375,7 +380,10 @@ class Store:
             + f" WHERE i.status IN ({placeholders}) AND i.score >= ?"
             + " ORDER BY i.score DESC, i.created_at DESC, i.id LIMIT ?"
         )
-        args = [*statuses, float(min_score), int(limit)]
+        args: list = [*statuses, float(min_score), int(limit)]
+        if platform:
+            sql = sql.replace(" ORDER BY", " AND COALESCE(i.platform, 'x') = ? ORDER BY")
+            args = [*statuses, float(min_score), platform, int(limit)]
         return list(self.conn.execute(sql, args))
 
     def item(self, item_id: str) -> sqlite3.Row | None:

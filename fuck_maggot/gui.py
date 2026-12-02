@@ -34,7 +34,7 @@ from urllib.parse import parse_qs, urlparse
 from .act import ActionRefused, Executor
 from .classify import Classifier
 from .config import Config
-from .cookies import load_cookies, missing_required, parse_cookie_text, save_cookies
+from .cookies import load_cookies, missing_for, missing_required, parse_cookie_text, save_cookies
 from .http import AuthError, XError, Session
 from .lexicon import (
     CATEGORY_LABELS,
@@ -44,6 +44,7 @@ from .lexicon import (
     save_custom,
 )
 from .mask import mask_evidence, mask_text
+from . import platforms
 from .models import Author, Item
 from .pipeline import classify_pending
 from .report import evidence
@@ -223,6 +224,15 @@ def _payload(row, entries, me: str, tz) -> dict:
     replies = _handles(row["reply_to"] if "reply_to" in row.keys() else "")
     own = bool(me) and any(h.casefold() == me.casefold() for h in replies)
     handle = row["screen_name"] or ""
+    platform = platforms.normalize(row["platform"] if "platform" in row.keys() else "x")
+    pinfo = platforms.info(platform)
+    if platform == "bilibili":
+        author_id = row["author_id"] or ""
+        author_url = (
+            f"https://space.bilibili.com/{author_id}" if author_id.isdigit() else ""
+        )
+    else:
+        author_url = f"https://x.com/{handle}" if handle else ""
     level, level_rank = _level(row)
     labels = [x for x in (row["labels"] or "").split(",") if x]
     return {
@@ -234,7 +244,12 @@ def _payload(row, entries, me: str, tz) -> dict:
         "name": (row["a_name"] if "a_name" in row.keys() else "") or "",
         "avatar": (row["a_avatar"] if "a_avatar" in row.keys() else "") or "",
         "author_id": row["author_id"] or "",
-        "author_url": f"https://x.com/{handle}" if handle else "",
+        "author_url": author_url,
+        "platform": platform,
+        "platform_label": pinfo["label"],
+        "platform_short": pinfo["short"],
+        "platform_color": pinfo["color"],
+        "platform_bg": pinfo["bg"],
         "url": row["url"] or "",
         "time": _fmt(row["created_at"], tz),
         "ts": row["created_at"] or "",
@@ -260,7 +275,13 @@ HANDLED_STATUSES = ("ignored", "false_positive", "actioned")
 
 
 def collect_items(
-    cfg: Config, entries: list, only: str, query: str, tz, sort: str = "score"
+    cfg: Config,
+    entries: list,
+    only: str,
+    query: str,
+    tz,
+    sort: str = "score",
+    platform: str = "",
 ) -> list[dict]:
     with Store(cfg.db_path) as store:
         me = store.me()
@@ -270,7 +291,7 @@ def collect_items(
             statuses = ("new", "kept")
         else:
             statuses = ALL_STATUSES
-        rows = store.browse(statuses=statuses, limit=400)
+        rows = store.browse(statuses=statuses, limit=400, platform=platform)
         payloads = [_payload(r, entries, me, tz) for r in rows]
         if only == "handled":
             # 已忽略的条目在回收站里，一起列出来，每条可以恢复
@@ -404,7 +425,14 @@ def _run_batch(app: App, job: Job, action: str, ids: list[str]) -> None:
         job.running = False
 
 
-_OPENABLE_HOSTS = ("x.com", "twitter.com", "pbs.twimg.com")
+_OPENABLE_HOSTS = (
+    "x.com",
+    "twitter.com",
+    "pbs.twimg.com",
+    "bilibili.com",
+    "b23.tv",
+    "hdslb.com",
+)
 
 
 def _openable(url: str) -> bool:
@@ -533,8 +561,13 @@ class Handler(BaseHTTPRequestHandler):
             only = (query.get("only") or ["all"])[0]
             needle = (query.get("q") or [""])[0]
             sort = (query.get("sort") or ["score"])[0]
+            platform = (query.get("platform") or [""])[0]
+            if platform == "all":
+                platform = ""
             tz = _tz(self.app.cfg.timezone)
-            items = collect_items(self.app.cfg, self.app.entries, only, needle, tz, sort)
+            items = collect_items(
+                self.app.cfg, self.app.entries, only, needle, tz, sort, platform
+            )
             return self._json({"ok": True, "items": items})
         if parsed.path == "/api/raw":
             item_id = (query.get("id") or [""])[0]
@@ -640,6 +673,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # —— 首次设置：手填 cookie ——
     def _setup(self, payload: dict) -> dict:
+        platform = platforms.normalize(payload.get("platform") or "x")
         text = str(payload.get("cookies") or "").strip()
         if not text:
             return {"ok": False, "message": "先把 cookie 粘进来"}
@@ -647,13 +681,23 @@ class Handler(BaseHTTPRequestHandler):
             jar = parse_cookie_text(text)
         except Exception as exc:  # noqa: BLE001 - 用户粘什么都可能
             return {"ok": False, "message": f"解析失败：{exc}"}
-        missing = missing_required(jar)
+        missing = missing_for(jar, platform)
         if missing:
+            hint = (
+                "至少要 SESSDATA 一项（B 站登录后 F12 → Application → Cookies）"
+                if platform == "bilibili"
+                else "至少要 auth_token 和 ct0 两项"
+            )
+            return {"ok": False, "message": f"缺 {', '.join(missing)} —— {hint}"}
+        save_cookies(self.app.cfg.cookies_path_for(platform), jar)
+        if platform != "x":
+            with Store(self.app.cfg.db_path) as store:
+                store.set_meta(f"ck_{platform}", "1")
+                store.set_meta(f"ck_{platform}_n", str(len(jar)))
             return {
-                "ok": False,
-                "message": f"缺 {', '.join(missing)} —— 至少要 auth_token 和 ct0 两项",
+                "ok": True,
+                "message": f"已保存 {platforms.label(platform)} cookie（{len(jar)} 项）",
             }
-        save_cookies(self.app.cfg.cookies_path, jar)
         app = self.app
         with app._lock:
             app._api = None  # 让下次 api() 用新 cookie 重新建
@@ -1332,6 +1376,13 @@ border:1px solid var(--line);padding:5px 10px;border-radius:8px;white-space:nowr
 nav{display:flex;gap:8px;align-items:center;padding:12px 18px 6px;flex-wrap:wrap}
 .tab{border-radius:999px;padding:5px 14px;background:transparent;color:var(--dim)}
 .tab.active{background:#222a35;color:var(--ink);border-color:#3a4351}
+.pgap{width:1px;height:18px;background:#2a313c;margin:0 4px}
+.ptab,.ctab{border-radius:6px;padding:4px 12px;background:transparent;color:var(--dim);
+  border:1px solid transparent;font-size:13px}
+.ptab:hover,.ctab:hover{color:var(--ink)}
+.ptab.active,.ctab.active{background:#1b2534;color:#9dc1ff;border-color:#2f4a6d}
+.pchip{display:inline-block;padding:0 7px;border-radius:999px;font-size:11px;
+  font-weight:600;margin-right:2px}
 input[type=search]{flex:1;min-width:160px;background:#12161b;border:1px solid var(--line);
 color:var(--ink);border-radius:8px;padding:7px 12px;font:inherit}
 main{padding:8px 18px 120px;display:grid;gap:12px;max-width:1120px}
@@ -1497,6 +1548,11 @@ font-size:11px;margin-left:4px}
   <button id="ignoreSafe">忽略低分<span id="safeN"></span></button>
   <button id="pasteOpen">粘贴导入</button>
   <button id="lexOpen">词库</button>
+  <span class="pgap"></span>
+  <button class="ptab active" data-platform="all">全部平台</button>
+  <button class="ptab" data-platform="x">推特</button>
+  <button class="ptab" data-platform="bilibili">B站</button>
+  <span class="pgap"></span>
   <select id="sort" title="排序方式">
     <option value="time">按收入时间</option>
     <option value="posted">按发帖时间</option>
@@ -1525,6 +1581,8 @@ font-size:11px;margin-left:4px}
 
 <div class="modal" id="setupModal"><div class="sheet" style="width:min(620px,100%)">
   <div class="qhead"><span>设置 cookie</span><button id="setupClose">关闭</button></div>
+  <div style="margin:8px 0 4px"><button class="ctab active" data-ck="x">推特</button>
+    <button class="ctab" data-ck="bilibili">B站</button></div>
   <p class="evid">没有 cookie 也能用：采集、导入、打分、看界面都不需要它。只有「拉黑」要。
   在浏览器登录 x.com → F12 → Network → 点任一请求 → 复制请求头里 <b>Cookie</b> 整行；
   或者只填 <b>auth_token</b> 和 <b>ct0</b> 两项。</p>
@@ -1618,7 +1676,7 @@ font-size:11px;margin-left:4px}
 const T = "__TOKEN__";
 const el = (id) => document.getElementById(id);
 const list = el("list");
-let only = "pending", query = "", sortBy = "time";
+let only = "pending", query = "", sortBy = "time", platform = "all";
 let items = [], selected = new Set(), toastTimer = null, pollTimer = null;
 
 // —— 新内容高亮 ——
@@ -1716,6 +1774,7 @@ function cardHtml(it){
     <div class="ava">${avatarInner(it)}</div>
     <div class="body">
       <div class="row1">
+        <span class="pchip" style="color:${esc(it.platform_color||'#7fb2ff')};background:${esc(it.platform_bg||'rgba(59,130,246,.16)')}" title="${esc(it.platform_label||'')}">${esc(it.platform_short||'𝕏')}</span>
         <span class="score">${it.score.toFixed(1)}</span>
         ${badge(it)}
         ${(it.labels||[]).map(l => `<span class="lbl lbl-${LABEL_KEYS[l]||'x'}">${esc(l)}</span>`).join("")}
@@ -1811,7 +1870,8 @@ async function load(){
       api("/api/state"),
       api("/api/items?only=" + encodeURIComponent(only) +
           "&q=" + encodeURIComponent(query) +
-          "&sort=" + encodeURIComponent(sortBy))
+          "&sort=" + encodeURIComponent(sortBy) +
+          "&platform=" + encodeURIComponent(platform))
     ]);
     if(s.ok) renderStats(s);
     if(s.ok) lastTotal = s.items;
@@ -2224,11 +2284,31 @@ el("setupLater").addEventListener("click", ()=> el("setupModal").classList.remov
 el("setupModal").addEventListener("click", (e)=>{
   if(e.target.id === "setupModal") el("setupModal").classList.remove("on");
 });
+let ckPlatform = "x";
+const CK_HINT = {
+  x: "auth_token=xxxx; ct0=yyyy   （整段 Cookie 直接粘也行）",
+  bilibili: "SESSDATA=xxxx; bili_jct=yyyy; DedeUserID=zzzz   （B 站登录后 F12 → Application → Cookies）",
+};
+document.querySelectorAll("[data-ck]").forEach(btn=>{
+  btn.addEventListener("click", ()=>{
+    document.querySelectorAll("[data-ck]").forEach(b=>b.classList.remove("active"));
+    btn.classList.add("active");
+    ckPlatform = btn.dataset.ck || "x";
+    el("setupMsg").textContent = "";
+    el("setupCookies").placeholder = CK_HINT[ckPlatform] || CK_HINT.x;
+    el("setupHandle").style.display = ckPlatform === "x" ? "" : "none";
+  });
+});
+
 el("setupSave").addEventListener("click", async ()=>{
   const cookies = el("setupCookies").value.trim();
   if(!cookies){ el("setupMsg").textContent = "先把 cookie 粘进来"; return; }
   el("setupMsg").textContent = "保存中…";
-  const r = await api("/api/setup", {cookies, handle: el("setupHandle").value.trim()});
+  const r = await api("/api/setup", {
+    cookies,
+    platform: ckPlatform,
+    handle: el("setupHandle").value.trim(),
+  });
   el("setupMsg").textContent = r.message || (r.ok ? "已保存" : "保存失败");
   if(r.ok){
     toast("cookie 已保存");
@@ -2436,6 +2516,15 @@ document.addEventListener("keydown", (e)=>{
   const map = {"1":"hide","2":"report","3":"block","4":"skip"};
   if(map[e.key]) qAct(map[e.key]);
   if(e.key === "Escape") el("modal").classList.remove("on");
+});
+
+document.querySelectorAll(".ptab").forEach(btn=>{
+  btn.addEventListener("click", ()=>{
+    document.querySelectorAll(".ptab").forEach(b=>b.classList.remove("active"));
+    btn.classList.add("active");
+    platform = btn.dataset.platform || "all";
+    load();
+  });
 });
 
 document.querySelectorAll(".tab").forEach(tab=>{

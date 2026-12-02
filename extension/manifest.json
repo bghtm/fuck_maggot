@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "蛆除打辱 · 推文标记",
-  "version": "1.11.0",
-  "description": "在推文上显示分数和可疑标签，命中词自动脱敏。只读页面，不发写请求。",
+  "version": "2.0.0",
+  "description": "推特 / B站评论区的标记工具：显示危险度和标签，命中词自动脱敏。只读页面，不发写请求。",
   "icons": {
     "128": "icon128.png"
   },
@@ -11,7 +11,9 @@
   ],
   "host_permissions": [
     "https://x.com/*",
-    "https://twitter.com/*"
+    "https://twitter.com/*",
+    "https://www.bilibili.com/*",
+    "https://bilibili.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -20,7 +22,9 @@
     {
       "matches": [
         "https://x.com/*",
-        "https://twitter.com/*"
+        "https://twitter.com/*",
+        "https://www.bilibili.com/*",
+        "https://bilibili.com/*"
       ],
       "js": [
         "shim.js",

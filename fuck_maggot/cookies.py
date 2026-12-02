@@ -18,8 +18,26 @@ from pathlib import Path
 
 from .util import ensure_dir, redact
 
-# 没有这两个，任何请求都白搭
+# 推特：没有这两个，任何请求都白搭
 REQUIRED = ("auth_token", "ct0")
+
+# 每个平台的必填项。B 站有 SESSDATA 就能读评论，bili_jct 是写操作（拉黑/举报）用的
+PLATFORM_REQUIRED: dict[str, tuple[str, ...]] = {
+    "x": REQUIRED,
+    "bilibili": ("SESSDATA",),
+}
+
+
+def required_for(platform: str = "x") -> tuple[str, ...]:
+    return PLATFORM_REQUIRED.get(platform or "x", REQUIRED)
+
+
+def missing_for(jar: dict[str, str], platform: str = "x") -> list[str]:
+    names = required_for(platform)
+    if platform == "bilibili":
+        # 有 SESSDATA 就够读；bili_jct 只在要动手时提醒
+        return [n for n in names if not jar.get(n)]
+    return missing_required(jar)
 
 # 有则更像真人，没有也能跑
 USEFUL = (

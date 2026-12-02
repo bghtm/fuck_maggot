@@ -6,7 +6,8 @@
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || message.type !== "maggot-cookies") return undefined;
-  chrome.cookies.getAll({ url: "https://x.com/" }, (list) => {
+  const url = message.url || "https://x.com/";
+  chrome.cookies.getAll({ url }, (list) => {
     const jar = {};
     (list || []).forEach((cookie) => {
       if (cookie && cookie.name) jar[cookie.name] = cookie.value;

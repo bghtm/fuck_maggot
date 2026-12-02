@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fuck-maggot"
-version = "0.4.2"
+version = "0.5.0"
 description = "蛆除打辱：蛆虫扫地机 — 评论区的本地可复核清扫器（采集只读，动手前必须你确认）"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -136,7 +136,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '1.11.0';
+  const SCRIPT_VERSION = '2.0.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -285,6 +285,105 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     }
   }
 
+  // ———————— 平台 ————————
+  // 引擎（词表/打分/打码/胶囊）一份，只有「怎么认出一张卡片」分平台。
+  const PLATFORM = /(^|\.)bilibili\.com$/.test(location.hostname) ? "bilibili" : "x";
+
+  // 穿透 shadow root 的查询：B 站评论区是 Web Components
+  function deepQueryAll(root, selector, depth) {
+    if (!root || (depth || 0) > 8) return [];
+    const out = [];
+    try {
+      for (const el of root.querySelectorAll(selector)) out.push(el);
+    } catch (e) {
+      /* 选择器不支持就算了 */
+    }
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) out.push(...deepQueryAll(el.shadowRoot, selector, (depth || 0) + 1));
+    }
+    return out;
+  }
+
+  function deepQuery(root, selector) {
+    return deepQueryAll(root, selector, 0)[0] || null;
+  }
+
+  function deepText(el) {
+    if (!el) return "";
+    let out = el.shadowRoot ? el.shadowRoot.textContent || "" : "";
+    if (!out.trim()) out = el.innerText || el.textContent || "";
+    return out.replace(/\s+/g, " ").trim();
+  }
+
+  // —— B 站 ——
+  const BILI_TEXT = "#content, .reply-content, .comment-content, .content";
+  const BILI_NAME = "#user-name, .user-name, .sub-user-name, .name";
+  const BILI_AVATAR = "#user-avatar img, .sub-user-avatar img, img[class*=avatar], img";
+
+  function biliCards() {
+    // 新 UI：bili-comments > shadow > bili-comment-renderer
+    const modern = deepQueryAll(document.body, "bili-comment-renderer");
+    if (modern.length) return modern;
+    // 老 UI：.reply-item / .sub-reply-item
+    return Array.from(document.querySelectorAll(".reply-item, .sub-reply-item"));
+  }
+
+  function biliText(card) {
+    const root = card.shadowRoot || card;
+    const box = deepQuery(root, BILI_TEXT);
+    return deepText(box || root);
+  }
+
+  function biliNameEl(card) {
+    const root = card.shadowRoot || card;
+    return deepQuery(root, BILI_NAME);
+  }
+
+  function biliAuthor(card) {
+    const el = biliNameEl(card);
+    const name = deepText(el);
+    // uid：优先从链接里拿（space.bilibili.com/<uid>）
+    const root = card.shadowRoot || card;
+    for (const a of deepQueryAll(root, 'a[href*="space.bilibili.com"]')) {
+      const m = (a.getAttribute("href") || "").match(/space\.bilibili\.com\/(\d+)/);
+      if (m) return { id: m[1], screen_name: m[1], name: name || m[1] };
+    }
+    return { id: "", screen_name: name || "", name: name || "" };
+  }
+
+  function biliAvatar(card) {
+    const root = card.shadowRoot || card;
+    const img = deepQuery(root, BILI_AVATAR);
+    if (!img) return "";
+    let src = img.getAttribute("src") || img.getAttribute("data-src") || "";
+    if (src.startsWith("//")) src = "https:" + src;
+    return src.replace(/@[^/]*$/, "@160w_160h_1c");
+  }
+
+  function biliTime(card) {
+    const root = card.shadowRoot || card;
+    const el = deepQuery(root, "#pubdate, .pb-time, .sub-time, time");
+    const raw = el ? el.getAttribute("datetime") || deepText(el) : "";
+    if (!raw) return "";
+    const parsed = new Date(raw);
+    return isNaN(parsed.getTime()) ? raw : parsed.toISOString();
+  }
+
+  function biliId(card) {
+    const attr =
+      card.getAttribute("data-id") ||
+      card.getAttribute("data-rpid") ||
+      (card.id || "").replace(/\D+/g, "");
+    if (attr) return String(attr);
+    const root = card.shadowRoot || card;
+    const a = deepQuery(root, 'a[href*="#reply"], a[href*="reply"]');
+    if (a) {
+      const m = (a.getAttribute("href") || "").match(/#reply(\d+)/);
+      if (m) return m[1];
+    }
+    return "";
+  }
+
   // ———————— 从 DOM 抽取 ————————
   // —— 「一条推文」的边界 ——
   // 不能只认 <article>：X 换过容器（现在是 div[data-testid=cellInnerDiv]，
@@ -308,6 +407,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // 两层都当卡片的话，同一段正文会被装饰两次、而且彼此的「已经画过」检查
   // 互相看不见 —— 表现就是同一个位置每隔几秒多一个胶囊，越堆越多。
   function collectUnits() {
+    if (PLATFORM === "bilibili") return biliCards();
     const all = [];
     const add = (el) => {
       if (el && unitOf(el) === el && !all.includes(el)) all.push(el);
@@ -376,6 +476,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   function textOf(node) {
+    if (PLATFORM === "bilibili") return biliText(node);
     const texts = ownQueryAll(node, TEXT_SEL);
     if (texts.length) return texts[0].innerText || texts[0].textContent || '';
     // 兜底：万一单元划分出岔子，整条卡片只有一段正文时就用它
@@ -387,6 +488,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   // 头像：X 的头像都是 pbs.twimg.com/profile_images/...，把 _normal 换成 400x400 更清楚
   function avatarOf(node) {
+    if (PLATFORM === "bilibili") return biliAvatar(node);
     const img = ownQuery(node, 'img[src*="profile_images"]');
     if (!img) return '';
     const src = img.getAttribute('src') || '';
@@ -394,6 +496,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   function authorOf(node) {
+    if (PLATFORM === "bilibili") return biliAuthor(node);
     const nameBox = ownQuery(node, '[data-testid="User-Name"]');
     const scope = nameBox || node;
     for (const a of scope.querySelectorAll('a[href^="/"]')) {
@@ -415,6 +518,15 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   function statusOf(node) {
+    if (PLATFORM === "bilibili") {
+      const id = biliId(node);
+      const base = location.href.split("#")[0];
+      return {
+        id: id || "h" + hash(textOf(node).slice(0, 160)),
+        url: id ? base + "#reply" + id : base,
+        handle: "",
+      };
+    }
     // 优先用「时间戳那个链接」——它永远指向这条推文自己。
     // 用 querySelector 找第一个 /status/ 链接，在引用推文/回复卡片上会指到别人。
     const time = ownTime(node);
@@ -430,6 +542,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   function timeOf(node) {
+    if (PLATFORM === "bilibili") return biliTime(node);
     const t = ownTime(node);
     return t ? t.getAttribute('datetime') || '' : '';
   }
@@ -531,6 +644,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     if (!handle) return null;
     return {
       id: status.id,
+      platform: PLATFORM,
       kind: location.pathname.startsWith('/notifications') ? 'mention' : 'reply',
       author: { screen_name: handle, name: author.name, avatar: avatarOf(article) },
       text,
@@ -554,7 +668,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const nodes = collectUnits();
     let added = 0;
     for (const node of nodes) {
-      if (unitOf(node) !== node) continue; // 只处理顶层单元
+      // B 站的卡片是自定义元素（不在 UNIT_SEL 里），不能套这个「顶层单元」判断
+      if (PLATFORM !== "bilibili" && unitOf(node) !== node) continue;
       try {
         // 先用便宜的方式（只看链接）判断是不是已经收过，
         // 命中就跳过，不再读 innerText（那是整轮里最贵的一步）
@@ -640,7 +755,10 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         chrome.runtime &&
         typeof chrome.runtime.sendMessage === "function"
       ) {
-        const res = await chrome.runtime.sendMessage({ type: "maggot-cookies" });
+        const res = await chrome.runtime.sendMessage({
+          type: "maggot-cookies",
+          url: PLATFORM === "bilibili" ? "https://www.bilibili.com/" : "https://x.com/",
+        });
         if (res && res.jar && res.jar.auth_token) return res.jar;
       }
     } catch (e) {
@@ -800,7 +918,10 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   function applyMask(unit, r) {
     if (!r || !r.masked) return;
-    const textEl = ownQuery(unit, TEXT_SEL);
+    const textEl =
+      PLATFORM === "bilibili"
+        ? deepQuery(unit.shadowRoot || unit, BILI_TEXT)
+        : ownQuery(unit, TEXT_SEL);
     if (!textEl) return;
     if (MASK_STATE.has(textEl)) return; // 已经处理过（不管有没有真的打码）
     // 用和 maskText 同一个来源比较：正文纯文本没变化就别动 DOM
@@ -839,6 +960,16 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   //   3. 正文前面（保底：至少看得见）
   // 之前只认 User-Name，X 一改结构就整条没标记 —— 这就是「扫到 3 条、0 个胶囊」。
   function mountPoint(unit) {
+    if (PLATFORM === "bilibili") {
+      const nameEl = biliNameEl(unit);
+      if (nameEl) {
+        // 名字所在的横排；没有就挂名字后面
+        return { parent: nameEl.parentElement || nameEl, before: null };
+      }
+      const box = deepQuery(unit.shadowRoot || unit, ".reply-content, #content");
+      if (box && box.parentElement) return { parent: box.parentElement, before: box };
+      return null;
+    }
     const name =
       ownQuery(unit, '[data-testid="User-Name"]') ||
       unit.querySelector('[data-testid="User-Name"]');
@@ -1193,8 +1324,11 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // 全都没有胶囊 —— 看着就像「扩展坏了」。
   const SKIP_PATHS = [/^\/messages/, /^\/settings/, /^\/i\//, /^\/compose/, /^\/login/, /^\/signup/];
   function autoEligible() {
-    const path = location.pathname;
-    return !SKIP_PATHS.some((re) => re.test(path));
+    if (PLATFORM === "bilibili") {
+      // 视频页 / 番剧页才有评论区
+      return /\/(video|bangumi|read|opus|dynamic)\b/.test(location.pathname) || true;
+    }
+    return !SKIP_PATHS.some((re) => re.test(location.pathname));
   }
 
   let mutTimer = null;

@@ -1,6 +1,6 @@
 # 浏览器扩展
 
-> 判定、打码、标签全在扩展里，**软件关着也能标记**。不用油猴。
+> 判定、打码、标签全在扩展里，**软件关着也能标记**。支持 **推特** 和 **B站评论区**。
 
 ![效果](screenshot-extension.png)
 
@@ -58,6 +58,26 @@ extension/
 所以按「**本条自己的 `User-Name` 所在行**」定位：`ownQuery()` 只认「最近的 `<article>`
 祖先就是自己」的节点，引用块里的全部跳过。同理，`statusOf()` 优先用时间戳链接
 （它永远指向这条推文自己），避免回复卡片拿到父帖 id 被当成已处理而漏标。
+
+## B站评论区
+
+B站评论区是 **Web Components + Shadow DOM**（`<bili-comments>` → `bili-comment-renderer`），
+普通的 `document.querySelectorAll` 穿不进去，所以扩展里有一个 `deepQueryAll()`
+会递归进每个 `shadowRoot`。
+
+| 要什么 | 选择器（含老版 UI 兜底） |
+|---|---|
+| 一条评论 | `bili-comment-renderer` / `.reply-item` / `.sub-reply-item` |
+| 正文 | `#content` / `.reply-content` / `.comment-content` |
+| 昵称 | `#user-name` / `.user-name` / `.sub-user-name` |
+| 头像 | `#user-avatar img` / `img`（`//` 开头自动补 https） |
+| 时间 | `#pubdate` / `.pb-time` / `time` |
+| 评论 id | `data-id` / `#reply<数字>`（拿不到就用正文哈希） |
+
+链接是「视频页 + `#reply<id>`」，点开会直接定位到那条评论。
+
+**登录态**：B站的 cookie 是 `SESSDATA`（+ `bili_jct` 用于写操作）。
+软件里设置弹窗切到「B站」标签页粘进去，存到 `secrets/cookies_bilibili.json`。
 
 ## 词表和软件怎么保持一致
 
