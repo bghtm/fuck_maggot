@@ -726,6 +726,15 @@ python tools/verify_bili.py
 `extension/content.js`，逐条检查：取到正文了吗、画出胶囊了吗、脱敏生效了吗。
 退出码 0 = 全绿。
 
+要拿真实视频页验（联网，评论区懒加载，会滚到位置再等胶囊）：
+
+```powershell
+python tools/verify_bili_real.py [BV号]
+```
+
+它是把同一份 `content.js` 直接注入真页面（不用装扩展），所以能确认
+「真站结构 + 真站渲染时序」下也画得出胶囊。
+
 ## 文档
 
 | 文件 | 内容 |
