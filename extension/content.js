@@ -136,7 +136,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.0.1';
+  const SCRIPT_VERSION = '2.0.2';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -308,37 +308,88 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     return deepQueryAll(root, selector, 0)[0] || null;
   }
 
+  // 取文本时必须自己往下钻 shadow root。
+  // 实测（Edge 158）：textContent / innerText **都不会**穿透 shadow ——
+  // B 站把评论正文放在 bili-rich-text 的 shadowRoot 里，外层 #content 的
+  // textContent 和 innerText 都是空字符串，于是整条卡片「有名字没正文」，
+  // 分数算不出来、胶囊也画不出来。所以这里按节点递归，同时走 light DOM
+  // 和 shadow DOM 两条路。
+  function rawText(el, depth) {
+    if (!el || (depth || 0) > 8) return "";
+    let out = "";
+    for (const node of el.childNodes || []) {
+      if (node.nodeType === 3) out += node.nodeValue || "";
+      else if (node.nodeType === 1) {
+        const tag = node.tagName;
+        if (tag === "SCRIPT" || tag === "STYLE" || tag === "TEMPLATE") continue;
+        out += rawText(node, (depth || 0) + 1);
+      }
+    }
+    if (el.shadowRoot) {
+      for (const node of el.shadowRoot.childNodes || []) {
+        if (node.nodeType === 3) out += node.nodeValue || "";
+        else if (node.nodeType === 1) {
+          const tag = node.tagName;
+          if (tag === "SCRIPT" || tag === "STYLE" || tag === "TEMPLATE") continue;
+          out += rawText(node, (depth || 0) + 1);
+        }
+      }
+    }
+    return out;
+  }
+
   function deepText(el) {
     if (!el) return "";
-    let out = el.shadowRoot ? el.shadowRoot.textContent || "" : "";
+    let out = rawText(el, 0);
     if (!out.trim()) out = el.innerText || el.textContent || "";
     return out.replace(/\s+/g, " ").trim();
   }
 
   // —— B 站 ——
-  const BILI_TEXT = "#content, .reply-content, .comment-content, .content";
+  // 真实结构（2024+，站点把评论区做成了一串 Web Components）：
+  //   #commentapp > bili-comments(shadow) > #feed > bili-comment-thread-renderer(shadow)
+  //     > bili-comment-renderer#comment(shadow) > #header / #content
+  //       > bili-rich-text(shadow) > #contents > span  ← 正文真正在这层
+  // 正文永远不在 bili-comment-renderer 自己的 light DOM 里，所以取文本、打码、
+  // 挂胶囊都必须穿透到最里面那层（见 biliBodyEl）。
+  const BILI_CONTENT = "#content, .reply-content, .comment-content";
   const BILI_NAME = "#user-name, .user-name, .sub-user-name, .name";
   const BILI_AVATAR = "#user-avatar img, .sub-user-avatar img, img[class*=avatar], img";
 
   function biliCards() {
-    // 新 UI：bili-comments > shadow > bili-comment-renderer
+    // 新 UI：bili-comments > shadow > bili-comment-thread-renderer > shadow > bili-comment-renderer
     const modern = deepQueryAll(document.body, "bili-comment-renderer");
     if (modern.length) return modern;
     // 老 UI：.reply-item / .sub-reply-item
     return Array.from(document.querySelectorAll(".reply-item, .sub-reply-item"));
   }
 
-  function biliText(card) {
+  // 正文容器 = 真正装着文字节点的那个元素
+  // （bili-rich-text 的 #contents；老 UI 就是 #content / .reply-content 本身）
+  function biliBodyEl(card) {
+    if (!card) return null;
     const root = card.shadowRoot || card;
-    const box =
-      deepQuery(root, "#content") ||
-      deepQuery(root, ".reply-content") ||
-      deepQuery(root, ".comment-content") ||
-      deepQuery(root, "bili-rich-text") ||
-      deepQuery(root, ".content");
-    const text = deepText(box || root);
+    const rich = deepQuery(root, "bili-rich-text");
+    if (rich) {
+      const inner = (rich.shadowRoot && deepQuery(rich.shadowRoot, "#contents")) || null;
+      return inner || rich;
+    }
+    return deepQuery(root, BILI_CONTENT) || deepQuery(root, "#contents") || null;
+  }
+
+  // 胶囊和「显示原文」挂在正文块外面（#content 这一层），不能塞进 shadow 深处
+  function biliContentView(card) {
+    if (!card) return null;
+    const root = card.shadowRoot || card;
+    return deepQuery(root, BILI_CONTENT);
+  }
+
+  function biliText(card) {
+    const body = biliBodyEl(card);
+    const text = deepText(body);
     if (text) return text;
-    // 兜底：整卡文本里去掉昵称那段（总比认不出来强）
+    // 兜底：整卡文本里去掉昵称（总比认不出来强）
+    const root = card.shadowRoot || card;
     const name = biliNameEl(card);
     let whole = deepText(root);
     if (name) {
@@ -390,12 +441,17 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   function biliId(card) {
-    const attr =
+    const own =
       card.getAttribute("data-id") ||
       card.getAttribute("data-rpid") ||
       (card.id || "").replace(/\D+/g, "");
-    if (attr) return String(attr);
+    if (own) return String(own);
     const root = card.shadowRoot || card;
+    // 楼层号有时挂在卡片内部（影子树里）而不是卡片元素上
+    for (const el of deepQueryAll(root, "[data-id], [data-rpid]")) {
+      const v = el.getAttribute("data-id") || el.getAttribute("data-rpid") || "";
+      if (/^\d{3,}$/.test(v)) return v;
+    }
     const a = deepQuery(root, 'a[href*="#reply"], a[href*="reply"]');
     if (a) {
       const m = (a.getAttribute("href") || "").match(/#reply(\d+)/);
@@ -973,14 +1029,11 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   function applyMask(unit, r) {
     if (!r || !r.masked) return;
-    const textEl =
-      PLATFORM === "bilibili"
-        ? deepQuery(unit.shadowRoot || unit, BILI_TEXT)
-        : ownQuery(unit, TEXT_SEL);
+    const textEl = PLATFORM === "bilibili" ? biliBodyEl(unit) : ownQuery(unit, TEXT_SEL);
     if (!textEl) return;
     if (MASK_STATE.has(textEl)) return; // 已经处理过（不管有没有真的打码）
     // 用和 maskText 同一个来源比较：正文纯文本没变化就别动 DOM
-    const plain = textEl.innerText || textEl.textContent || "";
+    const plain = PLATFORM === "bilibili" ? deepText(textEl) : textEl.innerText || textEl.textContent || "";
     if (r.masked === plain || r.masked === plain.trim()) {
       MASK_STATE.set(textEl, []);
       return;
@@ -1006,6 +1059,18 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       btn.textContent = hidden ? "显示原文" : "还原脱敏";
     });
     row.appendChild(btn);
+    if (PLATFORM === "bilibili") {
+      // 「显示原文」放在正文块（#content）后面；塞进 #contents 里会跑到句子中间
+      // ★ 用 parentNode 而不是 parentElement：#content 常常是 shadow root 的
+      //   直接子节点，那时 parentElement 是 null（父节点是 ShadowRoot，不是元素），
+      //   判断 parentElement 就会整条落到下面那个兜底分支里 ——
+      //   表现就是「显示原文」四个字插进了正文句子中间。
+      const view = biliContentView(unit);
+      if (view && view.parentNode) {
+        view.parentNode.insertBefore(row, view.nextSibling);
+        return;
+      }
+    }
     (textEl.parentElement || textEl).appendChild(row);
   }
 
@@ -1016,15 +1081,20 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // 之前只认 User-Name，X 一改结构就整条没标记 —— 这就是「扫到 3 条、0 个胶囊」。
   function mountPoint(unit) {
     if (PLATFORM === "bilibili") {
+      // 1. 正文块（#content）前面 —— 位置最稳，不会被头部 flex 布局挤走
+      const view = biliContentView(unit);
+      // parentNode：见上面 applyMask 里的说明，#content 可能直接挂在 shadow root 上
+      if (view && view.parentNode) return { parent: view.parentNode, before: view };
+      // 2. 昵称那一行的父级（#header 里）—— 但不能插进 <a> 里，
+      //    那样胶囊会变成链接的一部分，点一下就跳走了
       const nameEl = biliNameEl(unit);
-      if (nameEl && nameEl.parentElement) {
-        return { parent: nameEl.parentElement, before: null };
+      if (nameEl) {
+        const at = nameEl.parentElement || nameEl.parentNode;
+        if (at && at.tagName !== "A") return { parent: at, before: null };
       }
-      if (nameEl) return { parent: nameEl, before: null };
-      const box =
-        deepQuery(unit.shadowRoot || unit, "#content") ||
-        deepQuery(unit.shadowRoot || unit, ".reply-content");
-      if (box && box.parentElement) return { parent: box.parentElement, before: box };
+      // 3. 兜底：直接挂到卡片自己的 shadow root 里
+      const cardRoot = unit.shadowRoot;
+      if (cardRoot) return { parent: cardRoot, before: null };
       return null;
     }
     const name =
@@ -1322,6 +1392,41 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     return scoreText(text);
   };
 
+  // 调试用：`__maggotDebug()` 看这一轮到底卡在哪一步
+  window.__maggotDebug = function () {
+    const list = collectUnits();
+    return {
+      platform: PLATFORM,
+      auto: !!auto,
+      hidden: !!document.hidden,
+      portVerified: !!portVerified,
+      error: lastError || "",
+      cards: list.length,
+      seen: seen.size,
+      cached: scoreCache.size,
+      rows: list.slice(0, 8).map((c) => {
+        const t = textOf(c);
+        let score = null;
+        let err = "";
+        try {
+          score = t ? scoreText(t).score : null;
+        } catch (e) {
+          err = String((e && e.message) || e);
+        }
+        const m = mountPoint(c);
+        return {
+          text: t.slice(0, 36),
+          len: t.length,
+          mount: m ? (m.parent.nodeType === 11 ? "#shadow" : m.parent.tagName || "?") : "NONE",
+          drawn: !!(c.__maggotBadge && c.__maggotBadge.isConnected),
+          done: c.dataset.maggotDone || "",
+          score,
+          err,
+        };
+      }),
+    };
+  };
+
   function queueScore(unit, key, text) {
     if (!key || !text) return;
     let r = scoreCache.get(key);
@@ -1433,12 +1538,14 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
           }
         }
         return {
-          tag: (card.tagName || "").toLowerCase(),
+          tag: (card.tagName || "").toLowerCase() + (card.id ? "#" + card.id : ""),
           textLen: t.length,
           name: !!biliNameEl(card),
           id: biliId(card) || "(无)",
+          body: (biliBodyEl(card) || {}).tagName || "(无)",
           mount: !!mountPoint(card),
-          badge: !!(card.shadowRoot && card.shadowRoot.querySelector(".maggot-badge")),
+          // 胶囊现在挂在 shadow 里，必须穿透着查
+          badge: !!deepQuery(card.shadowRoot || card, ".maggot-badge"),
           score,
           err,
         };

@@ -116,11 +116,18 @@ class WebSocket:
 
 # ———————————————————————— CDP ————————————————————————
 class Browser:
-    def __init__(self, port: int = 9333, profile: str | None = None, headless: bool = True):
+    def __init__(
+        self,
+        port: int = 9333,
+        profile: str | None = None,
+        headless: bool = True,
+        extra_args: list[str] | None = None,
+    ):
         self.port = port
         self.profile = profile or tempfile.mkdtemp(prefix="maggot-cdp-")
         self.proc = None
         self.headless = headless
+        self.extra_args = list(extra_args or [])
 
     def __enter__(self) -> "Browser":
         args = [
@@ -134,6 +141,7 @@ class Browser:
         ]
         if self.headless:
             args.append("--headless=new")
+        args.extend(self.extra_args)
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self._wait_port()
         return self

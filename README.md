@@ -715,6 +715,17 @@ fuck_maggot/
 python -m unittest discover -s tests -t .
 ```
 
+扩展的 B 站评论区要单独跑一遍（它必须真的从 `www.bilibili.com` 打开，否则
+`content.js` 会按 hostname 判成 X，测的是一段根本不会在 B 站执行的代码）：
+
+```powershell
+python tools/verify_bili.py
+```
+
+它会在本地起一个 HTTP 服务冒充 `www.bilibili.com`，在无头 Edge 里注入
+`extension/content.js`，逐条检查：取到正文了吗、画出胶囊了吗、脱敏生效了吗。
+退出码 0 = 全绿。
+
 ## 文档
 
 | 文件 | 内容 |
