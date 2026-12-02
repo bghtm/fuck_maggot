@@ -144,7 +144,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.1.1';
+  const SCRIPT_VERSION = '2.1.2';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -457,6 +457,12 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   function biliAuthor(card) {
     // 组件数据里有权威的 nickname + mid，比从 DOM 里抠文字稳
+    // （隔离世界读不到 __data，靠 main.js 抄好的 data-maggot-* 属性）
+    const sMid = biliAttr(card, "mid");
+    const sName = biliAttr(card, "uname");
+    if (sMid || sName) {
+      return { id: sMid, screen_name: sMid || sName, name: sName || sMid };
+    }
     const member = (card.__data && card.__data.member) || null;
     const el = biliNameEl(card);
     const domName = deepText(el);
@@ -523,7 +529,10 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   function biliAvatar(card) {
     const root = card.shadowRoot || card;
-    // 0. 最快也最准：组件的响应式数据里就带着作者头像
+    // 0. 最快也最准：main.js 从组件的 __data.member.avatar 抄过来的属性
+    const stamped = tidyFace(biliAttr(card, "avatar"));
+    if (stamped) return stamped;
+    // 0b. 主世界注入时能直接读组件数据
     const member = (card.__data && card.__data.member) || null;
     if (member) {
       const direct = tidyFace(member.avatar);
@@ -642,9 +651,18 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   // 返回空字符串 = 「这条还没有 rpid」。调用方要**跳过**它，等下一轮再收，
   // 绝不能用正文哈希顶上（那样链接永远定位不到评论，也没法删）。
+  //
+  // ★ 首选 data-maggot-* 属性：扩展跑在**隔离世界**，读不到页面挂在元素上的
+  //   `__data`（expando 属性不跨世界共享）。由 main.js（world: "MAIN"）
+  //   把 rpid / oid / 昵称 / 头像抄成属性，两边都能读。
+  function biliAttr(card, name) {
+    return (card && card.getAttribute && card.getAttribute("data-maggot-" + name)) || "";
+  }
+
   function biliId(card) {
-    // ★ 线上评论区是 Lit 组件，rpid 不在任何属性上，而是在组件的响应式数据里：
-    //   卡片元素上有 __data = {rpid, rpid_str, oid, type, mid, member:{mid}, ...}
+    const stamped = biliAttr(card, "rpid");
+    if (stamped && /^\d{3,}$/.test(stamped)) return stamped;
+    // 主世界直接注入（调试/测试）时 __data 是能读到的
     const data = card.__data || null;
     if (data) {
       const r = data.rpid_str || data.rpid;
@@ -675,6 +693,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // 这条评论的「原始数据」——删评论要用 oid / type / rpid / 作者 mid
   // 组件数据不一定在卡片上（见 biliId 的说明），所以每一项都要有兜底。
   function biliOid(card) {
+    const stamped = biliAttr(card, "oid");
+    if (stamped) return stamped;
     const d = (card && card.__data) || null;
     if (d && (d.oid_str || d.oid)) return String(d.oid_str || d.oid);
     if (card && card.__oid) return String(card.__oid);
@@ -690,14 +710,14 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   function biliData(card) {
     const d = (card && card.__data) || null;
-    const rpid = (d && (d.rpid_str || d.rpid)) || biliId(card);
+    const rpid = biliAttr(card, "rpid") || (d && (d.rpid_str || d.rpid)) || biliId(card);
     const oid = biliOid(card);
     if (!rpid || !oid) return null;
     return {
       rpid: String(rpid),
       oid: String(oid),
-      type: String((d && d.type) || card.__type || "1"),
-      mid: String((d && ((d.member && d.member.mid) || d.mid)) || ""),
+      type: String(biliAttr(card, "type") || (d && d.type) || card.__type || "1"),
+      mid: String(biliAttr(card, "mid") || (d && ((d.member && d.member.mid) || d.mid)) || ""),
     };
   }
 
@@ -1898,6 +1918,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
           textLen: t.length,
           name: !!biliNameEl(card),
           id: biliId(card) || "(无)",
+          // main.js 在主世界抄下来的属性有没有到
+          stamp: biliAttr(card, "rpid") || "(无)",
           body: (biliBodyEl(card) || {}).tagName || "(无)",
           mount: !!mountPoint(card),
           // 胶囊现在挂在 shadow 里，必须穿透着查

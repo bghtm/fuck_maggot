@@ -62,10 +62,11 @@ def mirror_legacy() -> None:
     legacy = Path(os.path.expandvars(r"%LOCALAPPDATA%")) / "fuck_maggot" / "edge-ext"
     if not legacy.exists():
         return
-    for name in ("manifest.json", "content.js", "shim.js", "background.js", "icon128.png"):
-        source = EXT / name
-        if source.exists():
-            shutil.copyfile(source, legacy / name)
+    # 按目录里的实际文件同步（以前写死一份列表，加了 main.js 之后漏抄，
+    # 镜像里就会少一个文件、扩展直接加载失败）
+    for source in sorted(EXT.iterdir()):
+        if source.is_file():
+            shutil.copyfile(source, legacy / source.name)
     print(f"[i] 旧路径也同步了：{legacy}")
 
 
