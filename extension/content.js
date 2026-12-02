@@ -144,7 +144,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.0.6';
+  const SCRIPT_VERSION = '2.0.7';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -1360,8 +1360,6 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   async function deleteReplyFlow(card, badge) {
     const d = biliData(card);
     if (!d) return;
-    const text = textOf(card).slice(0, 40);
-    if (!window.confirm(`删除这条评论？\n\n${text}\n\n删了就没了，B 站那边也一起删。`)) return;
     const old = badge && badge.querySelector(".m-del");
     if (old) old.textContent = "删除中…";
     const res = await sendBg({

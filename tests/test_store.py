@@ -187,6 +187,50 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(rows["u_good"], good)
         self.assertEqual(rows["u_bad"], "")
 
+    def test_bili_url_is_cleaned_and_gets_reply_anchor(self):
+        """B 站链接：去掉 spm_id_from 那些参数，主键是 rpid 的补 #reply。"""
+        self.store.add_item(
+            Item(
+                id="321942584897",
+                text="一条评论",
+                platform="bilibili",
+                url="https://www.bilibili.com/video/BV1v9ykzGEx2/?spm_id_from=333.337&vd_source=abc",
+                author=Author(id="123", screen_name="123"),
+            )
+        )
+        self.store.close()
+        self.store = Store(Path(self.tmp.name) / "t.db")
+        row = self.store.item("bilibili:321942584897")
+        self.assertEqual(
+            row["url"],
+            "https://www.bilibili.com/video/BV1v9ykzGEx2/#reply321942584897",
+        )
+
+    def test_hash_item_upgrades_to_rpid_instead_of_duplicating(self):
+        """老数据只有正文哈希主键；再采到同一条（现在有 rpid）就地升级，不多一条。"""
+        old = Item(
+            id="h63bc2e01",
+            text="有内海，有海峡，是罗马",
+            platform="bilibili",
+            url="https://www.bilibili.com/video/BV1ER1XzLEWP/",
+            author=Author(id="662281422", screen_name="662281422"),
+        )
+        self.store.add_item(old)
+        self.assertEqual(self.store.item("bilibili:h63bc2e01")["text"], old.text)
+
+        fresh = Item(
+            id="325614671856",
+            text="有内海，有海峡，是罗马",
+            platform="bilibili",
+            url="https://www.bilibili.com/video/BV1ER1XzLEWP/#reply325614671856",
+            author=Author(id="662281422", screen_name="662281422"),
+        )
+        self.assertFalse(self.store.add_item(fresh))  # 不是新条目
+        self.assertIsNone(self.store.item("bilibili:h63bc2e01"))  # 老主键没了
+        upgraded = self.store.item("bilibili:325614671856")
+        self.assertIsNotNone(upgraded)
+        self.assertIn("#reply325614671856", upgraded["url"])
+
     def test_my_handles(self):
         self.store.set_my_handles(["main_one", "alt_one"])
         self.assertEqual(self.store.me(), "main_one")

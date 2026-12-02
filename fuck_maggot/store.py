@@ -164,6 +164,28 @@ class Store:
                )
             """
         )
+        # B 站链接规整（幂等）：
+        #   1. 去掉 ?spm_id_from=...&vd_source=... 这类跟踪参数
+        #   2. 主键就是 rpid 的，补上 #reply<rpid>，点开直接定位到那条评论
+        self.conn.execute(
+            """
+            UPDATE items
+               SET url = substr(url, 1, instr(url, '?') - 1)
+             WHERE COALESCE(platform, 'x') = 'bilibili'
+               AND instr(url, '?') > 0
+            """
+        )
+        self.conn.execute(
+            """
+            UPDATE items
+               SET url = url || '#reply' || substr(id, 10)
+             WHERE COALESCE(platform, 'x') = 'bilibili'
+               AND id LIKE 'bilibili:%'
+               AND substr(id, 10) GLOB '[0-9]*'
+               AND url NOT LIKE '%#reply%'
+               AND url LIKE '%bilibili.com/video/%'
+            """
+        )
         self.conn.commit()
 
     def close(self) -> None:
@@ -278,6 +300,9 @@ class Store:
         row = item.to_row()
         if self.is_deleted(row["id"]):
             return False
+        if self._upgrade_hash_twin(item, row):
+            # 老行已经就地升级成 rpid 主键（链接也补好了），这条不用再插一份
+            return False
         cur = self.conn.execute(
             """
             INSERT OR IGNORE INTO items
@@ -302,6 +327,46 @@ class Store:
         )
         self.conn.commit()
         return cur.rowcount > 0
+
+    def _upgrade_hash_twin(self, item: Item, row: dict) -> bool:
+        """把「正文哈希当主键」的老行升级成真 rpid 主键。
+
+        背景：以前的扩展拿不到 rpid，只能用正文哈希当 id，于是链接定位不到评论、
+        也没法删。现在能拿到 rpid 了，如果再采到同一段正文，
+        就地改主键 + 补链接（分数/状态/标签全都跟着走），而不是多出一条重复的。
+        """
+        if item.platform == "x":
+            return False
+        prefix = item.platform + ":"
+        if not row["id"].startswith(prefix):
+            return False
+        tail = row["id"][len(prefix):]
+        if not tail.isdigit():
+            return False
+        # 新主键已经存在（比如同一条被采了两次）就不用升级了
+        if self.conn.execute("SELECT 1 FROM items WHERE id = ?", (row["id"],)).fetchone():
+            return False
+        twin = self.conn.execute(
+            "SELECT id FROM items WHERE COALESCE(platform,'x') = ? AND text = ? "
+            "AND screen_name = ? AND id LIKE ? AND id NOT LIKE ? LIMIT 1",
+            (item.platform, item.text, item.author.screen_name, prefix + "h%", row["id"]),
+        ).fetchone()
+        if twin is None:
+            return False
+        old_id = twin["id"]
+        if self.is_deleted(old_id):
+            return False
+        self.conn.execute(
+            "UPDATE items SET id = ?, url = ? WHERE id = ?",
+            (row["id"], item.url or "", old_id),
+        )
+        self.conn.execute("UPDATE actions SET item_id = ? WHERE item_id = ?", (row["id"], old_id))
+        self.conn.execute(
+            "INSERT OR IGNORE INTO deleted (id, at) VALUES (?, ?)",
+            (old_id, iso(now_utc())),
+        )
+        self.conn.commit()
+        return True
 
     def save_verdict(self, verdict: Verdict) -> None:
         self.conn.execute(
@@ -473,14 +538,28 @@ class Store:
         return True
 
     def count_nolink(self) -> int:
-        """有多少条根本没解析到推文 ID（作者多半是猜的）。"""
-        rows = self.conn.execute("SELECT id, url FROM items").fetchall()
-        return sum(1 for r in rows if not _STATUS_URL.search(r["url"] or ""))
+        """有多少条根本没解析到推文 ID（作者多半是猜的）。
+
+        只看推特：B 站条目的链接里没有 /status/，以前会被一起算进来，
+        于是「清理没有推文 ID 的条目」会把整个 B 站库清空。
+        """
+        rows = self.conn.execute(
+            "SELECT id, url, COALESCE(platform,'x') AS p FROM items"
+        ).fetchall()
+        return sum(
+            1
+            for r in rows
+            if r["p"] == "x" and not _STATUS_URL.search(r["url"] or "")
+        )
 
     def delete_nolink(self) -> int:
-        rows = self.conn.execute("SELECT id, url FROM items").fetchall()
+        rows = self.conn.execute(
+            "SELECT id, url, COALESCE(platform,'x') AS p FROM items"
+        ).fetchall()
         count = 0
         for row in rows:
+            if row["p"] != "x":
+                continue
             if not _STATUS_URL.search(row["url"] or "") and self.delete_item(row["id"]):
                 count += 1
         return count

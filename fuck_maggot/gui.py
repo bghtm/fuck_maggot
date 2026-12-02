@@ -45,6 +45,7 @@ from .lexicon import (
 )
 from .mask import mask_evidence, mask_text
 from . import platforms
+from . import bili
 from .models import Author, Item
 from .pipeline import classify_pending
 from .report import evidence
@@ -333,9 +334,9 @@ def collect_items(
 
 
 # ———————————————————————— 动作 ————————————————————————
-# 界面默认就是真执行：不再有"真执行"开关。但每次动手前都会弹确认，
-# 服务端也要求 confirm=true，避免误触。
-def do_action(app: App, item_id: str, action: str, live: bool, confirm: bool) -> dict:
+# 界面默认就是真执行，而且**点了就执行**：不再有"真执行"开关，也不再弹二次确认。
+# （以前每次动手前都要 confirm=true，用户嫌烦；风险自负，改成一次点击即执行。）
+def do_action(app: App, item_id: str, action: str, live: bool, confirm: bool = True) -> dict:
     # 忽略 / 误报 = 搬进回收站（「已处理」里可以恢复），并留墓碑防复活
     if action in ("ignore", "false_positive"):
         with Store(app.cfg.db_path) as store:
@@ -352,9 +353,6 @@ def do_action(app: App, item_id: str, action: str, live: bool, confirm: bool) ->
             "ok": ok,
             "message": "已恢复回「待处理」" if ok else "回收站里没有这条",
         }
-
-    if not confirm:
-        return {"ok": False, "message": "需要确认后才执行"}
 
     cfg = app.cfg
     with Store(cfg.db_path) as store:
@@ -373,11 +371,9 @@ def do_action(app: App, item_id: str, action: str, live: bool, confirm: bool) ->
     }
 
 
-def start_batch(app: App, action: str, ids: list[str], live: bool, confirm: bool) -> dict:
+def start_batch(app: App, action: str, ids: list[str], live: bool, confirm: bool = True) -> dict:
     if not ids:
         return {"ok": False, "message": "没勾选任何条目"}
-    if not confirm:
-        return {"ok": False, "message": "需要确认后才执行"}
     with app._lock:
         if app.job and app.job.running:
             return {"ok": False, "message": "上一批还在跑，等它结束"}
@@ -655,6 +651,10 @@ class Handler(BaseHTTPRequestHandler):
                             deleted += 1
                 return self._json({"ok": True, "message": f"已删除 {deleted} 条"})
             return self._json(self._wrap(lambda: start_batch(self.app, action, ids, live, confirm)))
+        if parsed.path == "/api/bili_delete":
+            # 删 B 站评论（真删，服务端权限说话）。先删平台那边的，成功了再从库里收起。
+            ids = [str(i) for i in (payload.get("ids") or []) if i]
+            return self._json(self._wrap(lambda: self._bili_delete(ids)))
         if parsed.path == "/api/setup":
             return self._json(self._setup(payload))
         if parsed.path == "/api/open":
@@ -666,6 +666,31 @@ class Handler(BaseHTTPRequestHandler):
                 {"ok": True, "message": f"清掉 {removed} 条没有推文 ID 的条目"}
             )
         return self._json({"ok": False, "message": "not found"}, 404)
+
+    # —— 删 B 站评论 ——
+    def _bili_delete(self, ids: list[str]) -> dict:
+        if not ids:
+            return {"ok": False, "message": "没勾选任何评论"}
+        pairs: list[tuple[str, str]] = []
+        with Store(self.app.cfg.db_path) as store:
+            for item_id in ids:
+                row = store.item(item_id)
+                if row is None:
+                    continue
+                if (row["platform"] or "x") != "bilibili":
+                    continue
+                pairs.append((item_id, row["url"] or ""))
+        if not pairs:
+            return {"ok": False, "message": "选中的里面没有 B 站评论"}
+        res = bili.delete_many(self.app.cfg, pairs)
+        # 删成功的，从「待处理」里收起来（进回收站，可恢复），免得界面上还挂着
+        ok_ids = [r["id"] for r in res.get("results", []) if r.get("ok")]
+        if ok_ids:
+            with Store(self.app.cfg.db_path) as store:
+                for item_id in ok_ids:
+                    store.delete_item(item_id)
+            res["collected"] = len(ok_ids)
+        return res
 
     # —— 首次设置：手填 cookie ——
     def _setup(self, payload: dict) -> dict:
@@ -1458,6 +1483,7 @@ font-family:ui-monospace,Consolas,monospace;cursor:pointer}
 .acts button{padding:4px 10px;font-size:12px}
 .b-mute{color:#8ecbff}
 .b-block{color:#ff8f92;border-color:rgba(229,72,77,.4)}
+.b-del{color:#ff8f92;border-color:rgba(229,72,77,.55);background:rgba(229,72,77,.08)}
 .b-open{color:#9fe8b0}
 .b-hide{color:#ffd479}
 .banner{display:none;margin:0 18px 10px;padding:9px 14px;border-radius:10px;
@@ -1565,6 +1591,7 @@ font-size:11px;margin-left:4px}
   <span id="selcount">已选 0</span>
   <button data-batch="restore" id="batchRestore" class="b-open">恢复待处理</button>
   <button data-batch="block" id="batchBlock" class="b-block">拉黑</button>
+  <button data-batch="bili-del" id="batchBiliDel" class="b-del">删除 B 站评论</button>
   <button data-batch="ignore" id="batchIgnore">忽略（删除）</button>
   <button data-batch="queue" class="b-open">逐条处理（隐藏 / 举报）</button>
   <button id="clearsel">取消选择</button>
@@ -1794,6 +1821,7 @@ function cardHtml(it){
         ${authorUrl ? '<button data-act="author">作者</button>' : ''}
         ${it.own_thread && url ? '<button class="b-hide" data-act="hide">隐藏</button>' : ''}
         ${url ? '<button class="b-open" data-act="report">举报</button>' : ''}
+        ${it.platform === "bilibili" ? '<button class="b-del" data-act="bili-del" title="删掉 B 站上的这条评论（要 B 站 cookie）">删除</button>' : ''}
         ${it.restorable
           ? '<button class="b-open" data-act="restore">恢复待处理</button>'
           : `<button class="b-block" data-act="block">拉黑</button>
@@ -1853,10 +1881,13 @@ function renderBatch(){
   const handled = only === "handled";
   el("batchbar").classList.toggle("on", n > 0);
   el("selcount").textContent = "已选 " + n;
-  // 「已处理」页里能做的是还原；别处才是拉黑 / 忽略
+  // 「已处理」页里能做的是还原；别处才是拉黑 / 忽略 / 删 B 站评论
   el("batchRestore").style.display = handled ? "" : "none";
   el("batchBlock").style.display = handled ? "none" : "";
   el("batchIgnore").style.display = handled ? "none" : "";
+  // 只有勾选里含 B 站条目时才给「删除 B 站评论」
+  const hasBili = !handled && items.some(x => selected.has(x.id) && x.platform === "bilibili");
+  el("batchBiliDel").style.display = hasBili ? "" : "none";
 }
 
 // —— 加载 ——
@@ -1901,14 +1932,15 @@ async function load(){
 }
 
 // —— 动作 ——
+// 点了就执行：不再弹二次确认。
 async function act(id, action){
-  const it = items.find(x => x.id === id) || {};
-  if(action === "block"){
-    const extra = it.opinion_only ? "\n（这条只有立场词命中，没有辱骂/威胁类证据）" : "";
-    const who = `@${it.screen_name || it.author_id || "?"} · ${Number(it.score || 0).toFixed(1)} 分`;
-    if(!confirm(`真的拉黑这个人？会立刻写入你的 X 账号。\n\n${who}${extra}`)) return;
+  if(action === "bili-del"){
+    toast("删除中…", true);
+    const res = await api("/api/bili_delete", {ids: [id]});
+    toast(res.message || (res.ok ? "已删除" : "失败"), res.ok);
+    if(res.ok) load();
+    return;
   }
-  if(action === "ignore" && !confirm("忽略会把它收进「已处理」（之后可以恢复），确定？")) return;
   const res = await api("/api/action", {item_id: id, action, live: true, confirm: true});
   toast(res.message || (res.ok ? "完成" : "失败"), res.ok);
   if(res.ok) load();
@@ -1917,18 +1949,18 @@ async function act(id, action){
 async function batch(action){
   const ids = Array.from(selected);
   if(!ids.length) return;
+  if(action === "bili-del"){
+    toast(`删除 ${ids.length} 条 B 站评论…`, true);
+    const res = await api("/api/bili_delete", {ids});
+    toast(res.message || (res.ok ? "已删除" : "失败"), res.ok);
+    if(res.ok){ selected.clear(); renderBatch(); load(); }
+    return;
+  }
   if(action === "restore"){
-    // 还原不做破坏，不弹确认
     const res = await api("/api/batch", {action, ids});
     toast(res.message || (res.ok ? "已恢复" : "失败"), res.ok);
     if(res.ok){ selected.clear(); renderBatch(); load(); }
     return;
-  }
-  if(action === "ignore"){
-    if(!confirm(`忽略会把这 ${ids.length} 条从库里删掉，确定？`)) return;
-  }
-  if(action === "block"){
-    if(!confirm(`真的拉黑这 ${ids.length} 个人？会立刻写入你的 X 账号。`)) return;
   }
   const res = await api("/api/batch", {action, ids, live: true, confirm: true});
   toast(res.message || "已提交", res.ok);
@@ -2080,7 +2112,6 @@ el("ignoreSafe").addEventListener("click", async ()=>{
   const s = await api("/api/state");
   const n = s.ok ? s.ignorable : 0;
   if(!n){ toast("没有建议忽略的条目"); return; }
-  if(!confirm(`忽略并删除这 ${n} 条低分内容？采集器不会再送回来。`)) return;
   const r = await api("/api/ignore_safe", {});
   toast(r.message || (r.ok ? "已忽略" : "失败"), r.ok);
   if(r.ok){ selected.clear(); renderBatch(); lastTotal = -1; load(); }
@@ -2259,7 +2290,6 @@ el("clearOpen").addEventListener("click", async ()=>{
 el("purgeNolink").addEventListener("click", async ()=>{
   const n = Number(el("nolinkCount").textContent || 0);
   if(!n){ toast("没有这类条目", false); return; }
-  if(!confirm(`删掉 ${n} 条没有推文 ID 的条目？\n（早期版本收进来的，作者可能是猜错的）\n删掉的会进回收站，能在「已处理」里恢复。`)) return;
   const r = await api("/api/purge_nolink", {});
   toast(r.message || (r.ok ? "已清理" : "失败"), r.ok);
   el("clearModal").classList.remove("on");
@@ -2319,7 +2349,6 @@ el("clearModal").addEventListener("click", (e)=>{
 
 async function doClear(scope){
   const label = scope === "all" ? "全部" : "安全内容";
-  if(!confirm(`清空${label}？删掉的条目不能恢复。`)) return;
   const r = await api("/api/clear", {scope});
   toast(r.message || (r.ok ? "已清空" : "失败"), r.ok);
   if(r.ok){
@@ -2398,7 +2427,6 @@ el("lexReclass").addEventListener("click", async ()=>{
 el("lexList").addEventListener("click", async (e)=>{
   const btn = e.target.closest("[data-lexdel]");
   if(!btn) return;
-  if(!confirm("删掉这条自定义词？")) return;
   const r = await api("/api/lexicon", {action:"delete", id: btn.dataset.lexdel});
   toast(r.message || (r.ok ? "已删" : "失败"), r.ok);
   if(r.ok){ loadLex(); load(); }

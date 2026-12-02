@@ -255,12 +255,35 @@ class GuiTests(unittest.TestCase):
             self.assertIsNotNone(store.item("t1"))  # 高危的还在
             seed(store)
 
-    def test_block_without_confirm_refused(self):
+    def test_block_runs_without_confirm(self):
+        """用户要求：软件里点了就执行，不再要二次确认。"""
         res = self.post(
             "/api/action", {"item_id": "t1", "action": "block", "confirm": False}
         )
+        # 不再因为"没确认"被挡回来（这里靠 mock 的 X API 决定成败）
+        self.assertNotIn("确认", str(res.get("message") or ""))
+
+    def test_bili_delete_without_bili_items(self):
+        """选中的不是 B 站条目时，别去碰 B 站接口，直接说清楚。"""
+        res = self.post("/api/bili_delete", {"ids": ["t1"]})
         self.assertFalse(res["ok"])
-        self.assertIn("确认", res["message"])
+        self.assertIn("B 站", res["message"])
+
+    def test_bili_delete_without_cookies(self):
+        """B 站条目在，但没存 B 站 cookie —— 给出能操作的提示，而不是崩。"""
+        with Store(self.cfg.db_path) as store:
+            store.add_item(
+                Item(
+                    id="321942584897",
+                    text="随便一条",
+                    platform="bilibili",
+                    url="https://www.bilibili.com/video/BV1v9ykzGEx2/#reply321942584897",
+                    author=Author(id="123", screen_name="123"),
+                )
+            )
+        res = self.post("/api/bili_delete", {"ids": ["bilibili:321942584897"]})
+        self.assertFalse(res["ok"])
+        self.assertIn("cookie", res["message"])
 
     # —— 采集上报 ——
     def _ingest(self, payload, headers=None):
