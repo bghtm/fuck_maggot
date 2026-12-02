@@ -1621,7 +1621,11 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const now = Date.now();
     if (now - diagAt > 30000) {
       const cards = collectUnits().length;
-      const badges = document.querySelectorAll(".maggot-badge").length;
+      // B 站的胶囊画在 shadow DOM 里，querySelectorAll 查不到 —— 会一直误报「没有胶囊」
+      const badges =
+        PLATFORM === "bilibili"
+          ? deepQueryAll(document.body, ".maggot-badge").length
+          : document.querySelectorAll(".maggot-badge").length;
       if (cards > 0 && badges === 0) {
         diagAt = now;
         console.warn(`[maggot] 找到 ${cards} 条卡片但没有画出任何胶囊。`);
