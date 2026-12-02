@@ -56,7 +56,10 @@ PROBE = r"""
   }
   // 卡片 = 顶层评论 + 楼中楼（两者是不同标签，漏一个就漏一半）
   var cards = deep(document.body, 'bili-comment-renderer, bili-comment-reply-renderer', 0);
-  var rows = cards.map(function(card){
+  // 头像要从扩展自己的 __maggotDebug() 里拿 —— 那才是真正会送进软件的值
+  var dbgRows = (window.__maggotDebug ? (window.__maggotDebug().rows || []) : []);
+  var avatars = dbgRows.map(function(r){ return r.avatar || ''; });
+  var rows = cards.map(function(card, i){
     var root = card.shadowRoot || card;
     var rich = deep(root, 'bili-rich-text', 0)[0];
     var inner = rich && rich.shadowRoot && deep(rich.shadowRoot, '#contents', 0)[0];
@@ -70,7 +73,8 @@ PROBE = r"""
       name: name ? raw(name, 0).trim() : '',
       text: body ? raw(body, 0).replace(/\s+/g, ' ').trim() : '',
       badge: badge ? (badge.textContent || '').replace(/\s+/g, ' ').trim() : '',
-      masked: !!maskRow
+      masked: !!maskRow,
+      avatar: avatars[i] || ''
     };
   });
   return JSON.stringify({
@@ -156,6 +160,14 @@ def main() -> int:
     for r in rows:
         if "叛国" in (r.get("text") or "") and "粉蛆" not in (r.get("badge") or ""):
             fails.append(f"{r.get('name')}：底线话术没打上粉蛆（胶囊是「{r.get('badge')}」）")
+
+    # 头像必须是用户头像（/bfs/face/），不能是等级图标 level_6.svg
+    for r in rows:
+        av = r.get("avatar") or ""
+        if not av:
+            fails.append(f"{r.get('name')}：没取到头像")
+        elif "/bfs/face/" not in av:
+            fails.append(f"{r.get('name')}：头像取错了 —— {av}")
 
     print(f"卡片 {len(rows)} 条，失败 {len(fails)} 项")
     for r in rows:

@@ -91,7 +91,7 @@ B站评论区是 **Web Components + Shadow DOM**：
 | **楼中楼** | `bili-comment-reply-renderer`（老版 UI：`.sub-reply-item`）—— 只收前一个的话楼中楼一条都进不来 |
 | 正文 | `bili-rich-text` 的 `shadowRoot` 里（`#contents` 或 `p`），外面那层只当锚点 |
 | 昵称 | `#user-name` / `.user-name` / `.sub-user-name` |
-| 头像 | `#user-avatar img` / `img`（`//` 开头自动补 https） |
+| 头像 | **只认 `/bfs/face/`** —— 同一块区域里还有等级图标（`/bfs/seed/.../level_6.svg`）、大会员（`/bfs/vip/`）、动态配图（`/bfs/new_dyn/`），旧版兜底写成「任何 `img`」，结果一堆账号的头像被存成了等级图标。认不出来就留空（界面显示占位符），绝不乱填。 |
 | 时间 | `#pubdate` / `.pb-time` / `time` |
 | 评论 id | `data-id` / `data-rpid` / `#reply<数字>`（拿不到就用正文哈希） |
 

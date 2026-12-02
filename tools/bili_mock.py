@@ -43,12 +43,16 @@ BILI_MOCK = """<!doctype html>
   const feed = root.querySelector('#feed');
 
   // 昵称 + 头像（和线上一样再套一层 bili-comment-user-info 的 shadow）
+  // ★ 等级图标是个 <img>，而且**排在头像前面** —— 真机上就是这样，
+  //   取头像时如果兜底写成「任何 img」，拿到的就是这个 level_6.svg。
   function makeHeader(name, uid, avatar, time){
     const header = document.createElement('div');
     header.id = 'header';
     const info = document.createElement('bili-comment-user-info');
     const is = info.attachShadow({mode:'open'});
-    is.innerHTML = '<a href="https://space.bilibili.com/' + uid + '" id="user-name">' + name + '</a>' +
+    is.innerHTML =
+      '<img class="level-icon" src="//i0.hdslb.com/bfs/seed/jinkela/short/webui/user-profile/img/level_6.svg">' +
+      '<a href="https://space.bilibili.com/' + uid + '" id="user-name">' + name + '</a>' +
       '<span id="user-avatar"><img src="' + avatar + '"></span>';
     header.appendChild(info);
     const pub = document.createElement('span');

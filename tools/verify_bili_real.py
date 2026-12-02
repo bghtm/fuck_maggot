@@ -63,7 +63,8 @@ PROBE = r"""
   }
   // 卡片 = 顶层评论 + 楼中楼（两者是不同标签，漏一个就漏一半）
   var cards = deep(document.body, 'bili-comment-renderer, bili-comment-reply-renderer', 0);
-  var rows = cards.map(function(card){
+  var dbgRows = (window.__maggotDebug ? (window.__maggotDebug().rows || []) : []);
+  var rows = cards.map(function(card, i){
     var root = card.shadowRoot || card;
     var rich = deep(root, 'bili-rich-text', 0)[0];
     var inner = rich && rich.shadowRoot && deep(rich.shadowRoot, '#contents', 0)[0];
@@ -75,7 +76,8 @@ PROBE = r"""
       id: card.getAttribute('data-id') || '',
       text: body ? raw(body, 0).replace(/\s+/g, ' ').trim() : '',
       badge: badge ? (badge.textContent || '').replace(/\s+/g, ' ').trim() : '',
-      masked: !!mask
+      masked: !!mask,
+      avatar: ((dbgRows[i] || {}).avatar) || ''
     };
   });
   return JSON.stringify({
@@ -162,6 +164,11 @@ def main() -> int:
             fails.append(f"{what}：没取到正文")
         if not r.get("badge"):
             fails.append(f"{what}：没有胶囊")
+        av = r.get("avatar") or ""
+        if not av:
+            fails.append(f"{what}：没取到头像")
+        elif "/bfs/face/" not in av:
+            fails.append(f"{what}：头像取错了 —— {av}")
 
     top = [r for r in rows if r.get("kind") == "bili-comment-renderer"]
     sub = [r for r in rows if r.get("kind") == "bili-comment-reply-renderer"]
@@ -171,7 +178,8 @@ def main() -> int:
     for r in rows:
         kind = "楼中楼" if r.get("kind") == "bili-comment-reply-renderer" else "顶层"
         print(f"  · [{kind}] {(r.get('text') or '')[:40]}")
-        print(f"    胶囊：{r.get('badge') or '—'} | 脱敏：{'是' if r.get('masked') else '否'}")
+        print(f"    胶囊：{r.get('badge') or '—'} | 脱敏：{'是' if r.get('masked') else '否'}"
+              f" | 头像：{(r.get('avatar') or '—')[-46:]}")
     if not sub:
         print("[!] 这次没展开出楼中楼（可能是没有楼中楼，或按钮文案变了）")
     if info.get("diag"):

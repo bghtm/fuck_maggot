@@ -169,6 +169,24 @@ class StoreTests(unittest.TestCase):
         ).fetchone()
         self.assertEqual(row["avatar"], "http://x/a.jpg")
 
+    def test_bogus_level_icon_avatar_is_purged(self):
+        """旧版扩展把 B 站等级图标当头像存了，重开库时要把这种脏数据清掉。"""
+        good = "https://i2.hdslb.com/bfs/face/abc.jpg@160w_160h_1c"
+        bad = "https://i0.hdslb.com/bfs/seed/jinkela/short/webui/user-profile/img/level_6.svg"
+        for uid, avatar in (("u_good", good), ("u_bad", bad)):
+            self.store.add_item(
+                Item(id=uid, text="x", author=Author(id=uid, screen_name=uid, avatar=avatar))
+            )
+        self.store.close()
+        # 重新打开 = 软件下次启动，迁移会跑一遍
+        self.store = Store(Path(self.tmp.name) / "t.db")
+        rows = {
+            r["user_id"]: r["avatar"]
+            for r in self.store.conn.execute("SELECT user_id, avatar FROM accounts")
+        }
+        self.assertEqual(rows["u_good"], good)
+        self.assertEqual(rows["u_bad"], "")
+
     def test_my_handles(self):
         self.store.set_my_handles(["main_one", "alt_one"])
         self.assertEqual(self.store.me(), "main_one")

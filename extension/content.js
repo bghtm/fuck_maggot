@@ -137,7 +137,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.0.4';
+  const SCRIPT_VERSION = '2.0.5';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -366,7 +366,6 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // 挂胶囊都必须穿透到最里面那层（见 biliBodyEl）。
   const BILI_CONTENT = "#content, .reply-content, .comment-content";
   const BILI_NAME = "#user-name, .user-name, .sub-user-name, .name";
-  const BILI_AVATAR = "#user-avatar img, .sub-user-avatar img, img[class*=avatar], img";
 
   function biliCards() {
     // 新 UI 有三层自定义元素，**楼中楼用的是另一个标签**：
@@ -447,13 +446,54 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     return { id: "", screen_name: name || "", name: name || "" };
   }
 
+  // 用户头像只认 /bfs/face/。B 站同一个评论区里还塞着别的 <img>：
+  //   等级图标  //i0.hdslb.com/bfs/seed/jinkela/.../level_6.svg
+  //   大会员    //i0.hdslb.com/bfs/vip/...
+  //   动态配图  //i2.hdslb.com/bfs/new_dyn/...
+  // 以前兜底写的是 `img`（任何 img），于是一堆账号的头像被存成了等级图标。
+  const BILI_FACE_RE = /\/bfs\/face\/|\/bfs\/user_face\/|noface|no_face|default_face/i;
+  const BILI_AVATAR_SEL =
+    "bili-avatar img, .bili-avatar img, #user-avatar img, .sub-user-avatar img, " +
+    "img[class*=avatar], img[src*='/bfs/face/']";
+
+  function looksLikeFace(src) {
+    return !!src && BILI_FACE_RE.test(src);
+  }
+
   function biliAvatar(card) {
     const root = card.shadowRoot || card;
-    const img = deepQuery(root, BILI_AVATAR);
-    if (!img) return "";
-    let src = img.getAttribute("src") || img.getAttribute("data-src") || "";
-    if (src.startsWith("//")) src = "https:" + src;
-    return src.replace(/@[^/]*$/, "@160w_160h_1c");
+    const cands = [];
+    for (const img of deepQueryAll(root, BILI_AVATAR_SEL)) {
+      cands.push(img.getAttribute("src") || img.getAttribute("data-src") || "");
+    }
+    // 头像组件的选择器可能又换了：把所有 img 也过一遍，但**只认 /bfs/face/**
+    for (const img of deepQueryAll(root, "img")) {
+      cands.push(img.getAttribute("src") || img.getAttribute("data-src") || "");
+    }
+    for (let src of cands) {
+      if (!src) continue;
+      if (src.startsWith("//")) src = "https:" + src;
+      if (!looksLikeFace(src)) continue;
+      // @96w_96h_1c_1s.webp -> @160w_160h_1c（要个清楚点的）
+      return src.replace(/@[^/]*$/, "@160w_160h_1c");
+    }
+    // 有些版本的头像是 CSS 背景图，没有 <img>
+    for (const el of deepQueryAll(root, "bili-avatar, .bili-avatar, [class*=avatar]")) {
+      let bg = el.getAttribute("style") || "";
+      try {
+        bg += " " + (window.getComputedStyle(el).backgroundImage || "");
+      } catch (e) {
+        /* 拿不到就算了 */
+      }
+      const m = bg.match(/url\(["']?(.+?)["']?\)/);
+      if (!m) continue;
+      let src = m[1];
+      if (src.startsWith("//")) src = "https:" + src;
+      if (!looksLikeFace(src)) continue;
+      return src.replace(/@[^/]*$/, "@160w_160h_1c");
+    }
+    // 实在认不出来就空着（界面会显示占位符）—— 总比把等级图标当头像强
+    return "";
   }
 
   function biliTime(card) {
@@ -1449,6 +1489,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
           mount: m ? (m.parent.nodeType === 11 ? "#shadow" : m.parent.tagName || "?") : "NONE",
           drawn: !!(c.__maggotBadge && c.__maggotBadge.isConnected),
           done: c.dataset.maggotDone || "",
+          avatar: PLATFORM === "bilibili" ? biliAvatar(c) : avatarOf(c),
           score,
           err,
         };

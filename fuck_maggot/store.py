@@ -149,6 +149,21 @@ class Store:
         self.conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_items_platform ON items(platform)"
         )
+        # 清掉「把等级图标当头像」的脏数据（幂等，每次启动跑一遍很便宜）。
+        # B 站评论区里同一个位置还有等级图标 / 大会员 / 动态配图这些 <img>，
+        # 旧版扩展的兜底选择器是「任何 img」，于是这些被当成头像存进库了。
+        self.conn.execute(
+            """
+            UPDATE accounts SET avatar = ''
+             WHERE avatar <> ''
+               AND (
+                    avatar LIKE '%/bfs/seed/%'
+                 OR avatar LIKE '%/level_%'
+                 OR avatar LIKE '%/bfs/vip/%'
+                 OR avatar LIKE '%/bfs/new_dyn/%'
+               )
+            """
+        )
         self.conn.commit()
 
     def close(self) -> None:
