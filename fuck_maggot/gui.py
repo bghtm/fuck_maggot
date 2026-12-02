@@ -823,6 +823,14 @@ class Handler(BaseHTTPRequestHandler):
         counts: dict[str, int] = {"total": 0, "block": 0, "review": 0, "ignore": 0}
 
         with Store(cfg.db_path) as store:
+            # 采集器版本：改了逻辑但用户没点 ↻ 重载扩展时，这是唯一的证据
+            ver = str(payload.get("script_version") or "").strip()[:20]
+            if ver:
+                store.set_meta("collector_version", ver)
+                store.set_meta("collector_at", iso(now_utc()))
+            plat = str(payload.get("platform") or "").strip()[:20]
+            if plat:
+                store.set_meta("collector_platform", plat)
             if me and re.fullmatch(r"[A-Za-z0-9_]{1,15}", me):
                 if store.me() != me:
                     store.set_meta("me", me)
@@ -1061,6 +1069,7 @@ class Handler(BaseHTTPRequestHandler):
             me_avatar = store.get_meta("me_avatar", "")
             me_id = store.get_meta("me_id", "")
             nolink = store.count_nolink()
+            collector = store.get_meta("collector_version", "")
         if not me_id:
             me_id = self._read_own_id()
             if me_id:
@@ -1087,6 +1096,7 @@ class Handler(BaseHTTPRequestHandler):
             "real_used": stats["actions_real"],
             "ingested": self.app.ingested,
             "last_ingest": int(time.time() - self.app.last_ingest) if self.app.last_ingest else -1,
+            "collector": collector,
         }
         with self.app._lock:
             job = self.app.job
@@ -1851,9 +1861,15 @@ function renderStats(s){
   const ing = s.ingested
     ? ` · 采集器 <b>${s.ingested}</b> 条` + (s.last_ingest >= 0 ? `（${s.last_ingest}s 前）` : "")
     : " · 采集器未连接";
+  // 扩展到底跑的是哪一版：改了采集逻辑但没点 ↻ 重载时，看这个就知道
+  const ver = s.collector
+    ? ` <span title="页面上跑的扩展版本">v${esc(s.collector)}</span>`
+    : (s.last_ingest >= 0
+        ? ' <span style="color:#ffc466" title="采集器没报版本号 —— 页面上跑的很可能还是旧版 content.js">扩展版本未知（点 ↻ 重载）</span>'
+        : "");
   el("stat").innerHTML =
     `待处理 <b>${s.items}</b> · 待复核 <b>${s.review}</b> · 建议拉黑 <b>${s.block}</b>` +
-    ` · 今天真动作 <b>${s.real_used}/${s.cap}</b>` + ing;
+    ` · 今天真动作 <b>${s.real_used}/${s.cap}</b>` + ing + ver;
   el("safeN").textContent = s.ignorable ? `（${s.ignorable}）` : "";
   renderMe(s);
 }

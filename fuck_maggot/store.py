@@ -165,12 +165,18 @@ class Store:
             """
         )
         # B 站链接规整（幂等）：
-        #   1. 去掉 ?spm_id_from=...&vd_source=... 这类跟踪参数
+        #   1. 去掉 ?spm_id_from=...&vd_source=... 这类跟踪参数，**但要保住 #reply<rpid>**
+        #      （# 在 ? 后面，直接截到 ? 会把锚点一起砍掉 —— 早期版本就是这么丢的）
         #   2. 主键就是 rpid 的，补上 #reply<rpid>，点开直接定位到那条评论
         self.conn.execute(
             """
             UPDATE items
-               SET url = substr(url, 1, instr(url, '?') - 1)
+               SET url = CASE
+                     WHEN instr(url, '#') > 0
+                       THEN substr(url, 1, instr(url, '?') - 1)
+                            || substr(url, instr(url, '#'))
+                     ELSE substr(url, 1, instr(url, '?') - 1)
+                   END
              WHERE COALESCE(platform, 'x') = 'bilibili'
                AND instr(url, '?') > 0
             """

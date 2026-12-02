@@ -144,7 +144,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.0.8';
+  const SCRIPT_VERSION = '2.0.9';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -1727,6 +1727,10 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
           me: myHandle(),
           me_profile: myProfile(),
           page: location.href,
+          // 软件要能看出「页面上跑的到底是哪一版扩展」——
+          // 改了采集逻辑但用户没点 ↻ 重载时，这个字段一眼就能说明问题
+          script_version: SCRIPT_VERSION,
+          platform: PLATFORM,
         }),
       });
       if (res.status !== 200 || !res.data || !res.data.ok) {
