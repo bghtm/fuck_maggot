@@ -35,7 +35,7 @@
   const PANEL_ID = 'fuck-maggot-panel';
 // ==MAGGOT-LEXICON-START==
 // 这段由 tools/gen_js_lexicon.py 自动生成，别手改；改词表后重跑它。
-// 共 93 条（来源：lexicon.toml 或内置默认）
+// 共 100 条（来源：lexicon.toml 或内置默认）
 const LEXICON = [
   {"i":"zh.kuachu","c":"transphobia","t":"harassment","k":"substring","p":"跨畜","w":5.0,"l":"顺蛆"},
   {"i":"zh.kuachu.div","c":"transphobia","t":"harassment","k":"regex","p":"跨\\s*[÷➗／/]","w":4.0,"l":"顺蛆"},
@@ -70,6 +70,10 @@ const LEXICON = [
   {"i":"slur.chusheng","c":"slur","t":"harassment","k":"substring","p":"畜生","w":3.0,"l":"仇恨"},
   {"i":"slur.chishi","c":"slur","t":"harassment","k":"regex","p":"(?:去)?吃\\s*屎","w":3.0,"l":"仇恨"},
   {"i":"slur.keyao","c":"slur","t":"harassment","k":"regex","p":"(?:磕|嗑)\\s*药","w":2.5,"l":"仇恨"},
+  {"i":"slur.maiyin","c":"slur","t":"harassment","k":"substring","p":"卖淫","w":3.0,"l":"仇恨"},
+  {"i":"slur.chou.bare","c":"slur","t":"harassment","k":"substring","p":"丑逼","w":4.0,"l":"仇恨"},
+  {"i":"slur.chou.baguai","c":"slur","t":"harassment","k":"substring","p":"丑八怪","w":3.5,"l":"仇恨"},
+  {"i":"slur.chou.target","c":"slur","t":"harassment","k":"regex","p":"(?:你|妳|您|他|她|这人|这人长得|长得|看着)(?:真|太|好|又|这么|那么|还挺)?丑","w":2.5,"l":"仇恨"},
   {"i":"en.tranny","c":"slur","t":"harassment","k":"word","p":"tranny","w":5.0,"l":"仇恨"},
   {"i":"en.faggot","c":"slur","t":"harassment","k":"word","p":"faggot","w":5.0,"l":"仇恨"},
   {"i":"en.troon","c":"slur","t":"harassment","k":"word","p":"troon","w":4.5,"l":"仇恨"},
@@ -110,6 +114,9 @@ const LEXICON = [
   {"i":"nat.baizuo","c":"nationalism","t":"opinion","k":"substring","p":"白左","w":2.0,"l":"粉蛆"},
   {"i":"nat.lizhongke","c":"nationalism","t":"opinion","k":"substring","p":"理中客","w":2.0,"l":"粉蛆"},
   {"i":"nat.bupanguo","c":"nationalist_slur","t":"harassment","k":"regex","p":"(?:只要)?不(?:叛国|反华|繁华|辱华|卖国|恨国|反共|反中|辱国|反政府)(?:就行|就好|就成|就没事|就可以了|就行了|就够了)","w":3.0,"l":"粉蛆"},
+  {"i":"nat.henguo","c":"nationalist_slur","t":"harassment","k":"substring","p":"恨国","w":3.0,"l":"粉蛆"},
+  {"i":"nat.fenlie.nation","c":"nationalist_slur","t":"harassment","k":"regex","p":"分裂(?:国家|祖国|中国|国土|势力)","w":3.5,"l":"粉蛆"},
+  {"i":"nat.fenlie.bare","c":"nationalist_slur","t":"harassment","k":"substring","p":"分裂","w":2.0,"l":"粉蛆"},
   {"i":"nat.hanjian","c":"nationalist_slur","t":"harassment","k":"substring","p":"汉奸","w":3.5,"l":"粉蛆"},
   {"i":"nat.maiguozei","c":"nationalist_slur","t":"harassment","k":"substring","p":"卖国贼","w":3.5,"l":"粉蛆"},
   {"i":"nat.zhiren","c":"nationalist_slur","t":"harassment","k":"substring","p":"殖人","w":3.5,"l":"粉蛆"},
@@ -137,7 +144,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.0.5';
+  const SCRIPT_VERSION = '2.0.6';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -408,19 +415,33 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     return null;
   }
 
+  // 页脚那种「2026-11-29 21:01 2 回复 复制评论链接 加入黑名单 举报」既不是正文，
+  // 也不该被当成正文送去打分。宁可这条不收，也不能把页脚当人说的话记进库。
+  const BILI_FOOTER_RE = /(复制评论链接|加入黑名单|举报)/;
+
   function biliText(card) {
     const body = biliBodyEl(card);
     const text = deepText(body);
     if (text) return text;
-    // 兜底：整卡文本里去掉昵称（总比认不出来强）
+    // 正文块都找不到（纯图片评论、已删除、折叠占位…）：
+    // 以前这里兜底成「整卡文本去掉昵称」，结果把时间/回复/举报那一行当成了评论内容。
     const root = card.shadowRoot || card;
+    const whole = deepText(root);
+    if (!whole) return "";
+    if (BILI_FOOTER_RE.test(whole)) return "";
+    // 去掉昵称后还有实际内容才认
     const name = biliNameEl(card);
-    let whole = deepText(root);
+    let rest = whole;
     if (name) {
       const n = deepText(name);
-      if (n) whole = whole.split(n).join(" ");
+      if (n) rest = rest.split(n).join(" ");
     }
-    return whole.replace(/\s+/g, " ").trim();
+    rest = rest.replace(/\s+/g, " ").trim();
+    // 只剩时间/回复/点赞这些按钮字样的也不收
+    if (!rest || /^(?:[\d\-: ]*)?(?:回复|点赞|分享|举报|复制评论链接|加入黑名单|\d+)*$/.test(rest)) {
+      return "";
+    }
+    return rest;
   }
 
   function biliNameEl(card) {
@@ -452,33 +473,63 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   //   动态配图  //i2.hdslb.com/bfs/new_dyn/...
   // 以前兜底写的是 `img`（任何 img），于是一堆账号的头像被存成了等级图标。
   const BILI_FACE_RE = /\/bfs\/face\/|\/bfs\/user_face\/|noface|no_face|default_face/i;
-  const BILI_AVATAR_SEL =
-    "bili-avatar img, .bili-avatar img, #user-avatar img, .sub-user-avatar img, " +
-    "img[class*=avatar], img[src*='/bfs/face/']";
 
   function looksLikeFace(src) {
     return !!src && BILI_FACE_RE.test(src);
   }
 
+  // srcset 里可能有多个候选（"a.jpg 1x, b.jpg 2x"），全拆出来
+  function srcsetUrls(value) {
+    if (!value) return [];
+    return String(value)
+      .split(",")
+      .map((part) => (part || "").trim().split(/\s+/)[0] || "")
+      .filter(Boolean);
+  }
+
+  function tidyFace(src) {
+    if (!src) return "";
+    let s = String(src).trim();
+    if (s.startsWith("//")) s = "https:" + s;
+    if (!looksLikeFace(s)) return "";
+    // @96w_96h_1c_1s.webp -> @160w_160h_1c（要个清楚点的）
+    return s.replace(/@[^/]*$/, "@160w_160h_1c");
+  }
+
+  // 把一个元素（含它的影子树，一层）序列化成 HTML：
+  // 头像有时是通过 <template> / 组件内部模板写进去的，DOM 上抓不到 <img>，
+  // 但字符串里一定有那个 /bfs/face/ 地址。
+  function htmlWithShadows(el) {
+    if (!el) return "";
+    let html = el.innerHTML || "";
+    try {
+      for (const kid of el.querySelectorAll("*")) {
+        if (kid.shadowRoot) html += " " + kid.shadowRoot.innerHTML;
+      }
+    } catch (e) {
+      /* 跨不过去就算了 */
+    }
+    return html;
+  }
+
   function biliAvatar(card) {
     const root = card.shadowRoot || card;
     const cands = [];
-    for (const img of deepQueryAll(root, BILI_AVATAR_SEL)) {
-      cands.push(img.getAttribute("src") || img.getAttribute("data-src") || "");
-    }
-    // 头像组件的选择器可能又换了：把所有 img 也过一遍，但**只认 /bfs/face/**
-    for (const img of deepQueryAll(root, "img")) {
-      cands.push(img.getAttribute("src") || img.getAttribute("data-src") || "");
-    }
-    for (let src of cands) {
-      if (!src) continue;
-      if (src.startsWith("//")) src = "https:" + src;
-      if (!looksLikeFace(src)) continue;
-      // @96w_96h_1c_1s.webp -> @160w_160h_1c（要个清楚点的）
-      return src.replace(/@[^/]*$/, "@160w_160h_1c");
-    }
-    // 有些版本的头像是 CSS 背景图，没有 <img>
-    for (const el of deepQueryAll(root, "bili-avatar, .bili-avatar, [class*=avatar]")) {
+    // 1. 明确的头像组件
+    const avatars = deepQueryAll(
+      root,
+      "bili-avatar, .bili-avatar, #user-avatar, .sub-user-avatar, [class*=avatar]"
+    );
+    for (const el of avatars) {
+      for (const img of deepQueryAll(el, "img")) {
+        cands.push(img.getAttribute("src"));
+        cands.push(img.getAttribute("data-src"));
+        cands.push(...srcsetUrls(img.getAttribute("srcset")));
+        cands.push(...srcsetUrls(img.getAttribute("data-srcset")));
+      }
+      for (const src of deepQueryAll(el, "source")) {
+        cands.push(...srcsetUrls(src.getAttribute("srcset")));
+      }
       let bg = el.getAttribute("style") || "";
       try {
         bg += " " + (window.getComputedStyle(el).backgroundImage || "");
@@ -486,12 +537,27 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         /* 拿不到就算了 */
       }
       const m = bg.match(/url\(["']?(.+?)["']?\)/);
-      if (!m) continue;
-      let src = m[1];
-      if (src.startsWith("//")) src = "https:" + src;
-      if (!looksLikeFace(src)) continue;
-      return src.replace(/@[^/]*$/, "@160w_160h_1c");
+      if (m) cands.push(m[1]);
     }
+    // 2. 卡片里所有 img / source，但只认 /bfs/face/
+    for (const img of deepQueryAll(root, "img")) {
+      cands.push(img.getAttribute("src"));
+      cands.push(img.getAttribute("data-src"));
+      cands.push(...srcsetUrls(img.getAttribute("srcset")));
+      cands.push(...srcsetUrls(img.getAttribute("data-srcset")));
+    }
+    for (const src of deepQueryAll(root, "source")) {
+      cands.push(...srcsetUrls(src.getAttribute("srcset")));
+    }
+    for (const raw of cands) {
+      const url = tidyFace(raw);
+      if (url) return url;
+    }
+    // 3. 兜底：整张卡片的 HTML（含影子树）里找第一个 /bfs/face/ 地址。
+    //    这一步能盖住「头像压根不在 <img> 里」的所有版本差异。
+    const html = htmlWithShadows(root);
+    const m = html.match(/\/\/[a-z0-9.-]*hdslb\.com\/bfs\/(?:face|user_face)\/[^"'\s\\<>]+/i);
+    if (m) return tidyFace(m[0]);
     // 实在认不出来就空着（界面会显示占位符）—— 总比把等级图标当头像强
     return "";
   }
@@ -506,6 +572,13 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   function biliId(card) {
+    // ★ 线上评论区是 Lit 组件，rpid 不在任何属性上，而是在组件的响应式数据里：
+    //   卡片元素上有 __data = {rpid, rpid_str, oid, type, mid, member:{mid}, ...}
+    const data = card.__data || null;
+    if (data) {
+      const r = data.rpid_str || data.rpid;
+      if (r && /^\d{3,}$/.test(String(r))) return String(r);
+    }
     const own =
       card.getAttribute("data-id") ||
       card.getAttribute("data-rpid") ||
@@ -523,6 +596,18 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       if (m) return m[1];
     }
     return "";
+  }
+
+  // 这条评论的「原始数据」——删评论要用 oid / type / rpid / 作者 mid
+  function biliData(card) {
+    const d = (card && card.__data) || null;
+    if (!d) return null;
+    return {
+      rpid: String(d.rpid_str || d.rpid || ""),
+      oid: String(d.oid_str || d.oid || ""),
+      type: String(d.type || "1"),
+      mid: String((d.member && d.member.mid) || d.mid || ""),
+    };
   }
 
   // ———————— 从 DOM 抽取 ————————
@@ -661,7 +746,10 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   function statusOf(node) {
     if (PLATFORM === "bilibili") {
       const id = biliId(node);
-      const base = location.href.split("#")[0];
+      // 链接只保留 源 + 路径：B 站会往地址栏塞 spm_id_from / vd_source / t 这些
+      // 跟踪参数，带进库里又长又没用。换成 #reply<rpid> 就能直接定位到那条评论：
+      //   https://www.bilibili.com/video/BV1v9ykzGEx2/#reply321942584897
+      const base = location.origin + location.pathname;
       return {
         id: id || "h" + hash(textOf(node).slice(0, 160)),
         url: id ? base + "#reply" + id : base,
@@ -1012,6 +1100,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     "m-zihen": "background:rgba(160,110,240,.10);color:#c9a6ff",
     "m-fen": "background:rgba(245,165,36,.10);color:#ffc466",
     "m-chou": "background:rgba(229,72,77,.10);color:#ff9ea1",
+    "m-del": "cursor:pointer;padding:0 6px;border-radius:999px;border:1px solid rgba(229,72,77,.55);color:#ff8f92;background:rgba(229,72,77,.08);font-weight:500",
   };
 
   function styleBadge(el) {
@@ -1200,12 +1289,105 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const mount = mountPoint(unit);
     if (!mount) return;
     const badge = badgeFor(r);
+    if (PLATFORM === "bilibili") addDeleteChip(badge, unit);
     if (mount.before) mount.parent.insertBefore(badge, mount.before);
     else mount.parent.appendChild(badge);
     unit.__maggotBadge = badge;
     unit.dataset.maggotDone = "1";
     if (r.score > 0) badged += 1;
     applyMask(unit, r);
+  }
+
+  // ———————— 删评论（B站，只能删你有权限删的）————————
+  // 权限判断：这是你的评论（member.mid == 我），或者你是这个视频的 UP 主
+  // （卡片上有 __upMid）。真正的权限还是服务端说了算，这里只是别让按钮
+  // 出现在明显删不掉的地方。
+  let biliMyMid = "";
+  let biliMidAsked = false;
+
+  function sendBg(message) {
+    if (typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.sendMessage) {
+      return Promise.resolve({});
+    }
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(message, (res) => resolve(res || {}));
+      } catch (e) {
+        resolve({});
+      }
+    });
+  }
+
+  function askMyBiliMid() {
+    if (biliMidAsked) return;
+    biliMidAsked = true;
+    sendBg({ type: "maggot-cookies", url: "https://www.bilibili.com/" }).then((res) => {
+      const jar = (res && res.jar) || {};
+      biliMyMid = String(jar.DedeUserID || "");
+      if (biliMyMid) {
+        // 知道我是谁了，下一轮扫描就能把「删除」补上
+        scheduleScan();
+      }
+    });
+  }
+
+  function canDelete(card) {
+    const d = biliData(card);
+    if (!d || !d.rpid || !d.oid) return false;
+    if (!biliMyMid) return false;
+    const upMid = String(card.__upMid || "");
+    if (d.mid && d.mid === biliMyMid) return true; // 自己的评论
+    if (upMid && upMid === biliMyMid) return true; // 自己视频下的评论
+    return false;
+  }
+
+  function addDeleteChip(badge, card) {
+    if (!badge || !canDelete(card)) return;
+    if (badge.querySelector(".m-del")) return;
+    const btn = document.createElement("span");
+    btn.className = "m-chip m-del";
+    btn.textContent = "删除";
+    btn.title = "删除这条评论（会再确认一次）";
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      deleteReplyFlow(card, badge);
+    });
+    badge.appendChild(btn);
+    styleBadge(badge);
+  }
+
+  async function deleteReplyFlow(card, badge) {
+    const d = biliData(card);
+    if (!d) return;
+    const text = textOf(card).slice(0, 40);
+    if (!window.confirm(`删除这条评论？\n\n${text}\n\n删了就没了，B 站那边也一起删。`)) return;
+    const old = badge && badge.querySelector(".m-del");
+    if (old) old.textContent = "删除中…";
+    const res = await sendBg({
+      type: "maggot-bili-delete",
+      rpid: d.rpid,
+      oid: d.oid,
+      type: d.type,
+    });
+    if (res && res.ok) {
+      // 从页面上抹掉，等 B 站自己刷新也行，但立刻消失更直观
+      try {
+        const cardEl = card;
+        cardEl.style.transition = "opacity .25s";
+        cardEl.style.opacity = "0";
+        setTimeout(() => {
+          if (cardEl.parentNode) cardEl.parentNode.removeChild(cardEl);
+        }, 260);
+      } catch (e) {
+        /* 删不掉 DOM 就留着，反正服务端已经删了 */
+      }
+      setNotice("已删除这条评论");
+      return;
+    }
+    const msg = (res && res.message) || "删除失败";
+    if (old) old.textContent = "删除";
+    setNotice("删除失败：" + msg, 8000);
   }
 
   // ———————— 本地判定引擎（脱机，不依赖本机软件）————————
@@ -1490,6 +1672,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
           drawn: !!(c.__maggotBadge && c.__maggotBadge.isConnected),
           done: c.dataset.maggotDone || "",
           avatar: PLATFORM === "bilibili" ? biliAvatar(c) : avatarOf(c),
+          url: statusOf(c).url,
+          del: PLATFORM === "bilibili" ? canDelete(c) : false,
           score,
           err,
         };
@@ -2177,6 +2361,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   loadStored();
   const boot = async () => {
     buildPanel();
+    if (PLATFORM === "bilibili") askMyBiliMid(); // 知道我是谁，才能决定「删除」按钮出不出来
     await discover(); // 先探端口，面板一秒内就能显示连没连上
     updatePanel();
     scanNow();

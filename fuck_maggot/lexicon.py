@@ -145,6 +145,17 @@ DEFAULT_ENTRIES: list[dict] = [
     {"id": "slur.keyao", "category": "slur", "tier": "harassment", "kind": "regex",
      "pattern": "(?:磕|嗑)\\s*药", "weight": 2.5,
      "note": "常用来嘲讽 HRT；也可能指真的嗑药，权重留余量"},
+    {"id": "slur.maiyin", "category": "slur", "tier": "harassment", "kind": "substring",
+     "pattern": "卖淫", "weight": 3.0,
+     "note": "拿性工作当人身攻击（「你就是出来卖淫的」）"},
+    {"id": "slur.chou.bare", "category": "slur", "tier": "harassment", "kind": "substring",
+     "pattern": "丑逼", "weight": 4.0, "note": "外貌羞辱，侮辱性明确"},
+    {"id": "slur.chou.baguai", "category": "slur", "tier": "harassment", "kind": "substring",
+     "pattern": "丑八怪", "weight": 3.5, "note": "外貌羞辱"},
+    {"id": "slur.chou.target", "category": "slur", "tier": "harassment", "kind": "regex",
+     "pattern": "(?:你|妳|您|他|她|这人|这人长得|长得|看着)(?:真|太|好|又|这么|那么|还挺)?丑",
+     "weight": 2.5,
+     "note": "「丑」单字歧义太大（小丑/丑陋/丑时/出丑），只收冲着人说的那种"},
 
     # —— 侮辱词（英文）——
     {"id": "en.tranny", "category": "slur", "tier": "harassment", "kind": "word",
@@ -247,6 +258,15 @@ DEFAULT_ENTRIES: list[dict] = [
      "weight": 3.0,
      "note": "「只要不叛国就行」这类底线话术：把爱国降格成唯一标准，"
              "顺带把有意见的人打成叛国。繁华 = 反华的拼音错别字，一起收。"},
+    {"id": "nat.henguo", "category": "nationalist_slur", "tier": "harassment", "kind": "substring",
+     "pattern": "恨国", "weight": 3.0, "note": "「恨国党」的简称，扣帽用语"},
+    {"id": "nat.fenlie.nation", "category": "nationalist_slur", "tier": "harassment", "kind": "regex",
+     "pattern": "分裂(?:国家|祖国|中国|国土|势力)",
+     "weight": 3.5, "note": "「分裂国家」——扣帽用语"},
+    {"id": "nat.fenlie.bare", "category": "nationalist_slur", "tier": "harassment", "kind": "substring",
+     "pattern": "分裂", "weight": 2.0,
+     "note": "单用歧义大（细胞分裂 / 意见分裂 / 家庭分裂），只给到复核线；"
+             "和「国家/祖国」连用时另有一条更重的"},
     {"id": "nat.hanjian", "category": "nationalist_slur", "tier": "harassment", "kind": "substring",
      "pattern": "汉奸", "weight": 3.5, "note": "历史语境里也常见"},
     {"id": "nat.maiguozei", "category": "nationalist_slur", "tier": "harassment", "kind": "substring",

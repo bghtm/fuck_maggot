@@ -59,6 +59,7 @@ PROBE = r"""
   // 头像要从扩展自己的 __maggotDebug() 里拿 —— 那才是真正会送进软件的值
   var dbgRows = (window.__maggotDebug ? (window.__maggotDebug().rows || []) : []);
   var avatars = dbgRows.map(function(r){ return r.avatar || ''; });
+  var urls = dbgRows.map(function(r){ return r.url || ''; });
   var rows = cards.map(function(card, i){
     var root = card.shadowRoot || card;
     var rich = deep(root, 'bili-rich-text', 0)[0];
@@ -74,7 +75,8 @@ PROBE = r"""
       text: body ? raw(body, 0).replace(/\s+/g, ' ').trim() : '',
       badge: badge ? (badge.textContent || '').replace(/\s+/g, ' ').trim() : '',
       masked: !!maskRow,
-      avatar: avatars[i] || ''
+      avatar: avatars[i] || '',
+      url: urls[i] || ''
     };
   });
   return JSON.stringify({
@@ -168,6 +170,18 @@ def main() -> int:
             fails.append(f"{r.get('name')}：没取到头像")
         elif "/bfs/face/" not in av:
             fails.append(f"{r.get('name')}：头像取错了 —— {av}")
+
+    # 链接：不要 spm_id_from 之类的跟踪参数，且要带 #reply<rpid> 能直接定位
+    for r in rows:
+        url = r.get("url") or ""
+        if not url:
+            fails.append(f"{r.get('name')}：没有链接")
+            continue
+        if "?" in url or "spm_id_from" in url:
+            fails.append(f"{r.get('name')}：链接里还带着查询参数 —— {url}")
+        rid = r.get("id") or ""
+        if rid and not rid.startswith("h") and not url.endswith("#reply" + rid):
+            fails.append(f"{r.get('name')}：链接没带 #reply{rid} —— {url}")
 
     print(f"卡片 {len(rows)} 条，失败 {len(fails)} 项")
     for r in rows:

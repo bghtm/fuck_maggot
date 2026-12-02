@@ -93,13 +93,30 @@ B站评论区是 **Web Components + Shadow DOM**：
 | 昵称 | `#user-name` / `.user-name` / `.sub-user-name` |
 | 头像 | **只认 `/bfs/face/`** —— 同一块区域里还有等级图标（`/bfs/seed/.../level_6.svg`）、大会员（`/bfs/vip/`）、动态配图（`/bfs/new_dyn/`），旧版兜底写成「任何 `img`」，结果一堆账号的头像被存成了等级图标。认不出来就留空（界面显示占位符），绝不乱填。 |
 | 时间 | `#pubdate` / `.pb-time` / `time` |
-| 评论 id | `data-id` / `data-rpid` / `#reply<数字>`（拿不到就用正文哈希） |
+| 评论 id | **`card.__data.rpid`**（线上评论区是 Lit 组件，rpid 不在任何属性上，只在组件的响应式数据里），再退回 `data-id` / `data-rpid` / `#reply<数字>` |
 
 胶囊挂在正文块（`#content`，楼中楼退到「包住 `bili-rich-text` 的那个元素」）
 **前面**；「显示原文」挂在它后面。注意这些元素常常是 `shadowRoot` 的**直接子节点**，
 那时 `parentElement` 是 `null`，所以插入用的是 `parentNode`。
 
-链接是「视频页 + `#reply<id>`」，点开会直接定位到那条评论。
+**链接**：只保留 `源 + 路径`，不要 `?spm_id_from=...&vd_source=...` 那一串跟踪参数，
+末尾换成 `#reply<rpid>`，点开直接定位到那条评论：
+
+```
+https://www.bilibili.com/video/BV1v9ykzGEx2/#reply321942584897
+```
+
+**正文取不到就不收**：有些卡片（纯图片、已删除、折叠占位）根本没有 `bili-rich-text`，
+旧版会退化成「整卡文本去掉昵称」，于是「2026-11-29 21:01 2 回复 复制评论链接 加入黑名单 举报」
+被当成评论内容存进库。现在正文块找不到、或者文本里带 `复制评论链接 / 加入黑名单 / 举报`
+的，一律按「这条没有正文」处理（`biliText()` 返回空 → 不采集）。
+
+**删评论**：胶囊末尾会出现一个「删除」，**只在你有权限删的时候**出现 ——
+`card.__data.member.mid` 是我自己（自己的评论），或者 `card.__upMid` 是我（我是这个视频的 UP 主）。
+点它 → 确认框 → 后台 service worker 用 `SESSDATA` + `bili_jct` 调
+`POST https://api.bilibili.com/x/v2/reply/del`。权限最终还是服务端说了算，
+失败会把人话错误码写在面板上（`-101` 没登录、`-111` csrf 不对、`-403` 没权限）。
+这也是整个扩展**唯一的写操作**，只有你点确认才会发。
 
 **楼中楼默认是折叠的**（「共 N 条回复」），点开之后才会渲染出
 `bili-comment-reply-renderer`，扩展会跟着画胶囊。

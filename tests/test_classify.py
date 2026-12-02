@@ -477,6 +477,29 @@ class LabelTests(unittest.TestCase):
         verdict = self.clf.classify(make_item("叛国罪的量刑挺重的"))
         self.assertNotIn("粉蛆", verdict.labels)
 
+    def test_henguo_and_fenlie(self):
+        """「恨国」「分裂」这类扣帽用语 → 粉蛆。"""
+        for text in ("你这恨国党", "又在分裂国家了"):
+            verdict = self.clf.classify(make_item(text))
+            self.assertIn("粉蛆", verdict.labels, text)
+        # 「分裂」单用歧义大，但也要进复核队列
+        verdict = self.clf.classify(make_item("这个圈子早就分裂成两派了"))
+        self.assertGreaterEqual(verdict.score, 2.0)
+
+    def test_maiyin_is_slur(self):
+        verdict = self.clf.classify(make_item("你他妈就是出来卖淫的"))
+        self.assertGreaterEqual(verdict.score, 2.0)
+        self.assertIn("仇恨", verdict.labels)
+
+    def test_chou_needs_a_target(self):
+        """「丑」只在冲着人说的语境里算，正常用词不该被标。"""
+        for text in ("你长得真丑", "丑八怪一个"):
+            verdict = self.clf.classify(make_item(text))
+            self.assertGreaterEqual(verdict.score, 2.0, text)
+        for text in ("小丑竟是我自己", "丑陋的嘴脸", "丑时三刻", "出丑了"):
+            verdict = self.clf.classify(make_item(text))
+            self.assertLess(verdict.score, 2.0, text)
+
     def test_antitrans_slur_is_shun(self):
         """反跨辱骂 → 顺蛆（不再额外叠仇恨）。"""
         verdict = self.clf.classify(make_item("跨畜"))
