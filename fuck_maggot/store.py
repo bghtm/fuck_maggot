@@ -65,7 +65,6 @@ CREATE TABLE IF NOT EXISTS items (
 CREATE INDEX IF NOT EXISTS idx_items_score  ON items(score DESC);
 CREATE INDEX IF NOT EXISTS idx_items_author ON items(author_id);
 CREATE INDEX IF NOT EXISTS idx_items_status ON items(status);
-CREATE INDEX IF NOT EXISTS idx_items_platform ON items(platform);
 
 CREATE TABLE IF NOT EXISTS actions (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -146,6 +145,10 @@ class Store:
             columns = {row[1] for row in self.conn.execute(f"PRAGMA table_info({table})")}
             if column not in columns:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        # 索引要在补完列之后再建：老库先跑 SCHEMA 时还没有 platform 这一列
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_items_platform ON items(platform)"
+        )
         self.conn.commit()
 
     def close(self) -> None:
