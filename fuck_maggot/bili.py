@@ -20,9 +20,23 @@ from pathlib import Path
 from .cookies import load_cookies, parse_cookie_text
 
 DEL_URL = "https://api.bilibili.com/x/v2/reply/del"
+REPORT_URL = "https://api.bilibili.com/x/v2/reply/report"
 RELATION_URL = "https://api.bilibili.com/x/relation/modify"
 VIEW_URL = "https://api.bilibili.com/x/web-interface/view"
 NAV_URL = "https://api.bilibili.com/x/web-interface/nav"
+
+# 举报理由（B 站网页版那套）：
+#   1 垃圾广告 2 色情 3 引战 4 人身攻击/辱骂 5 剧透 6 政治敏感 7 内容不实 8 其他
+REPORT_REASONS = {
+    1: "垃圾广告",
+    2: "色情低俗",
+    3: "引战",
+    4: "人身攻击",
+    5: "剧透",
+    6: "政治敏感",
+    7: "内容不实",
+    8: "其他",
+}
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"
@@ -211,6 +225,86 @@ def block_many(cfg, mids: list[str]) -> dict:
     else:
         message = f"全部失败：{failed[0]['message']}"
     return {"ok": bool(ok), "ok_count": ok, "failed": len(failed),
+            "message": message, "results": results}
+
+
+def report_one(
+    item_id: str, url: str, jar: dict[str, str], aid_cache: dict[str, int], reason: int = 4
+) -> dict:
+    """举报一条评论。reason 默认 4 = 人身攻击（本工具的场景就是辱骂/骚扰）。"""
+    m = _RPID.match(item_id or "")
+    if not m:
+        return {"id": item_id, "ok": False, "message": "这条没有 rpid，举报不了"}
+    rpid = m.group(1)
+    bvid = bvid_of(url)
+    if not bvid:
+        return {"id": item_id, "ok": False, "message": "链接里没有 BV 号"}
+    if bvid not in aid_cache:
+        try:
+            aid_cache[bvid] = aid_of(bvid, jar)
+        except BiliError as exc:
+            return {"id": item_id, "ok": False, "message": str(exc)}
+    aid = aid_cache[bvid]
+
+    # 网页版举报就是这几个字段；两个 x-bili-* 是前端埋点，一起带上更接近真实请求
+    query = urllib.parse.urlencode(
+        {
+            "x-bili-locale-json": '{"c_locale":{"language":"zh","script":"Hans"},"always_translate":false}',
+            "x-bili-device-req-json": '{"platform":"web","device":"pc","spmid":"333.788","mobi_app":"web_cn"}',
+        }
+    )
+    payload = {
+        "type": 1,
+        "oid": aid,
+        "rpid": rpid,
+        "reason": reason,
+        "content": "",
+        "add_blacklist": "false",
+        "delete": "false",
+        "ordering": "heat",
+        "statistics": '{"appId":100,"platform":5}',
+        "gaia_source": "main_web",
+        "csrf": jar.get("bili_jct", ""),
+    }
+    try:
+        data = _request(f"{REPORT_URL}?{query}", jar, data=urllib.parse.urlencode(payload).encode())
+    except BiliError as exc:
+        return {"id": item_id, "ok": False, "message": str(exc)}
+    code = data.get("code")
+    if code == 0:
+        toast = ((data.get("data") or {}).get("toast") or "").strip()
+        return {"id": item_id, "ok": True, "message": toast or "举报已受理", "rpid": rpid, "aid": aid}
+    return {
+        "id": item_id,
+        "ok": False,
+        "code": code,
+        "message": ERRORS.get(code) or data.get("message") or f"失败（{code}）",
+    }
+
+
+def report_many(cfg, items: list[tuple[str, str]], reason: int = 4) -> dict:
+    jar = load_bili_cookies(cfg)
+    if not jar.get("SESSDATA"):
+        return {
+            "ok": False,
+            "message": "没找到 B 站 cookie：先在「设置 cookie → B站」里存 SESSDATA 和 bili_jct",
+            "results": [],
+        }
+    if not jar.get("bili_jct"):
+        return {"ok": False, "message": "B 站 cookie 里缺 bili_jct（举报要它做 csrf）", "results": []}
+    aid_cache: dict[str, int] = {}
+    results = [report_one(item_id, url, jar, aid_cache, reason) for item_id, url in items]
+    ok = sum(1 for r in results if r["ok"])
+    failed = [r for r in results if not r["ok"]]
+    if not results:
+        message = "没有要举报的"
+    elif not failed:
+        message = f"已举报 {ok} 条" + (f"：{results[0]['message']}" if results[0].get("message") else "")
+    elif ok:
+        message = f"举报 {ok} 条，{len(failed)} 条失败：{failed[0]['message']}"
+    else:
+        message = f"全部失败：{failed[0]['message']}"
+    return {"ok": bool(ok), "reported": ok, "failed": len(failed),
             "message": message, "results": results}
 
 

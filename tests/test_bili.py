@@ -43,6 +43,45 @@ class BiliTests(unittest.TestCase):
         )
         self.assertEqual(bili.bvid_of("https://example.com/x"), "")
 
+    def test_report_payload(self):
+        """举报走 x/v2/reply/report：type=1、oid=aid、rpid、reason、csrf 都要对。"""
+        self.replies = [
+            {"code": 0, "data": {"aid": 115835972620067}},
+            {"code": 0, "data": {"toast": "已为您隐藏该评论，举报已受理"}},
+        ]
+        res = bili.report_many(
+            self._cfg(),
+            [("bilibili:287526555568", "https://www.bilibili.com/video/BV1daijBwEyv/")],
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertIn("举报已受理", res["message"])
+        url, _jar, data = self.calls[1]
+        self.assertIn("/x/v2/reply/report", url)
+        self.assertIn(b"type=1", data)
+        self.assertIn(b"oid=115835972620067", data)
+        self.assertIn(b"rpid=287526555568", data)
+        self.assertIn(b"reason=4", data)
+        self.assertIn(b"csrf=csrf123", data)
+        self.assertIn(b"add_blacklist=false", data)
+
+    def test_report_without_cookies(self):
+        res = bili.report_many(self._cfg(jar={}), [("bilibili:1", "https://x/BV1y")])
+        self.assertFalse(res["ok"])
+        self.assertIn("cookie", res["message"])
+        self.assertEqual(self.calls, [])
+
+    def test_report_error_code_is_translated(self):
+        self.replies = [
+            {"code": 0, "data": {"aid": 1}},
+            {"code": -403, "message": "no"},
+        ]
+        res = bili.report_many(
+            self._cfg(),
+            [("bilibili:123", "https://www.bilibili.com/video/BV1v9ykzGEx2/")],
+        )
+        self.assertFalse(res["ok"])
+        self.assertIn("没有权限", res["message"])
+
     def test_block_uses_bili_api_not_x(self):
         """拉黑 B 站用户必须打 B 站的 relation/modify，而不是 x.com 那套。"""
         res = bili.block_many(self._cfg(), ["1716981905"])

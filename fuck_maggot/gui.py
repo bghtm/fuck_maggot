@@ -708,6 +708,10 @@ class Handler(BaseHTTPRequestHandler):
                             deleted += 1
                 return self._json({"ok": True, "message": f"已删除 {deleted} 条"})
             return self._json(self._wrap(lambda: start_batch(self.app, action, ids, live, confirm)))
+        if parsed.path == "/api/bili_report":
+            ids = [str(i) for i in (payload.get("ids") or []) if i]
+            reason = int(payload.get("reason") or 4)
+            return self._json(self._wrap(lambda: self._bili_report(ids, reason)))
         if parsed.path == "/api/bili_delete":
             # 删 B 站评论（真删，服务端权限说话）。先删平台那边的，成功了再从库里收起。
             ids = [str(i) for i in (payload.get("ids") or []) if i]
@@ -723,6 +727,24 @@ class Handler(BaseHTTPRequestHandler):
                 {"ok": True, "message": f"清掉 {removed} 条定位不到原帖的条目"}
             )
         return self._json({"ok": False, "message": "not found"}, 404)
+
+    # —— 举报 B 站评论（协议：api.bilibili.com/x/v2/reply/report）——
+    def _bili_report(self, ids: list[str], reason: int = 4) -> dict:
+        if not ids:
+            return {"ok": False, "message": "没勾选任何评论"}
+        pairs: list[tuple[str, str]] = []
+        with Store(self.app.cfg.db_path) as store:
+            for item_id in ids:
+                row = store.item(item_id)
+                if row is None or (row["platform"] or "x") != "bilibili":
+                    continue
+                pairs.append((item_id, row["url"] or ""))
+        if not pairs:
+            return {"ok": False, "message": "选中的里面没有 B 站评论"}
+        res = bili.report_many(self.app.cfg, pairs, reason)
+        if res.get("ok"):
+            res["message"] = f"{res['message']}（理由：{bili.REPORT_REASONS.get(reason, reason)}）"
+        return res
 
     # —— 删 B 站评论 ——
     def _bili_delete(self, ids: list[str]) -> dict:
@@ -1893,7 +1915,7 @@ function cardHtml(it){
   const url = it.url || "";
   const authorUrl = it.author_url || "";
   const done = it.status === "ignored" || it.status === "false_positive";
-  return `<article class="card ${cls}${freshIds.has(it.id) ? " fresh" : ""}" data-id="${esc(it.id)}" data-url="${esc(url)}" data-author="${esc(authorUrl)}">
+  return `<article class="card ${cls}${freshIds.has(it.id) ? " fresh" : ""}" data-id="${esc(it.id)}" data-platform="${esc(it.platform || "x")}" data-url="${esc(url)}" data-author="${esc(authorUrl)}">
     <label class="pick"><input type="checkbox" data-pick ${selected.has(it.id)?"checked":""}></label>
     <div class="ava">${avatarInner(it)}</div>
     <div class="body">
@@ -2641,6 +2663,15 @@ list.addEventListener("click", async (e)=>{
     return;
   }
   if(action === "report"){
+    // B 站评论直接调举报接口（协议就是 api.bilibili.com/x/v2/reply/report），
+    // 推特还是老路子：打开原帖，采集器替你点开 ⋯ → 举报
+    const platform = card.dataset.platform || "x";
+    if(platform === "bilibili"){
+      toast("举报中…", true);
+      const r = await api("/api/bili_report", {ids: [id]});
+      toast(r.message || (r.ok ? "已举报" : "举报失败"), r.ok);
+      return;
+    }
     const target = card.dataset.url || "";
     openUrl(target ? target + "#maggot-report" : target);
     toast("已打开推文：采集器会自动点开 ⋯ → 举报，原因和提交由你点");
