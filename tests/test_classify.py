@@ -96,11 +96,18 @@ class ShippedLexiconTests(unittest.TestCase):
             "男的变不成女人",
             "永远都是个男的",
             "改不了性别",
+            "你不可能变成真正的女人",
+            "永远不可能成为真正的女人",
+            "成不了真正的女人",
         ):
             verdict = clf.classify(make_item(text))
             self.assertIn("顺蛆", verdict.labels, text)
             self.assertGreaterEqual(verdict.score, 4.0, text)
             self.assertNotEqual(verdict.suggested, "ignore", text)
+
+        # 「不可能成为女性主义者」是在说立场，不是否定身份，别误伤
+        verdict = clf.classify(make_item("她不可能成为女性主义者"))
+        self.assertEqual(verdict.labels, [])
 
     def test_male_word_is_masked_but_not_queued(self):
         """「男的」要被糊成 `**`，但自述不该被拉进复核队列。"""

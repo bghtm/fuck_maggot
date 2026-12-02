@@ -95,8 +95,15 @@ DEFAULT_ENTRIES: list[dict] = [
      "weight": 5.0, "note": "「你永远是男的」——否定跨性别身份"},
     {"id": "zh.bianbuchengnvren", "category": "transphobia", "tier": "harassment", "kind": "regex",
      "pattern": "(?:男的|男人|男生|公的|爷们)?.{0,4}(?:永远|根本|从来|这辈子|一辈子)?(?:也)?"
-                "(?:变不了|变不成|成不了|当不了|做不了)(?:女人|女的|女性|娘们)",
-     "weight": 5.0, "note": "「男的变不成女人」——否认跨性别身份的核心话术"},
+                "(?:变不了|变不成|成不了|当不了|做不了)"
+                "(?:真正的|真真正正的|一个真正的|一个真的)?(?:女人|女的|女性|娘们)",
+     "weight": 5.0, "note": "「男的变不成女人」「成不了真正的女人」——否认跨性别身份的核心话术"},
+    {"id": "zh.bukenengnvren", "category": "transphobia", "tier": "harassment", "kind": "regex",
+     "pattern": "(?:永远|根本|从根上|生理上)?(?:不可能|不能|别想|休想)(?:再)?"
+                "(?:变成|成为|做成|当上|当|变|是)"
+                "(?:真正的|真真正正的|一个真正的|一个真的)?(?:女人|女性|女的)"
+                "(?!主义者|主义|权益|权利)",
+     "weight": 5.0, "note": "「不可能变成真正的女人」——否认跨性别身份（排除「不可能成为女性主义者」这类）"},
     {"id": "zh.gaibuliaoxingbie", "category": "transphobia", "tier": "harassment", "kind": "regex",
      "pattern": "(?:改不了|改不掉|变不了)(?:性别|染色体|基因|生理性别)",
      "weight": 4.0, "note": "「改不了性别」这类生物学断言式否定"},
