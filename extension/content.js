@@ -144,7 +144,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.1.0';
+  const SCRIPT_VERSION = '2.1.1';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -591,6 +591,57 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     return isNaN(parsed.getTime()) ? raw : parsed.toISOString();
   }
 
+  // —— rpid 索引 ——
+  // 卡片自己的 __data 有时「晚一拍」才有（组件先建元素、后灌数据），
+  // 也可能某些模板干脆不把 __data 挂到元素上。但**父楼**的 __data.replies[]
+  // 里通常已经有整串回复（含 rpid）。所以再建一张「正文 -> rpid」的表兜底。
+  let rpidMap = null;
+  let rpidMapAt = 0;
+
+  function normKey(text) {
+    return String(text || "").replace(/\s+/g, "").slice(0, 160);
+  }
+
+  function biliRpidMap() {
+    const now = Date.now();
+    if (rpidMap && now - rpidMapAt < 1500) return rpidMap;
+    const map = new Map();
+    const add = (obj) => {
+      if (!obj) return;
+      const rpid = obj.rpid_str || obj.rpid;
+      const text = obj.content && obj.content.message;
+      if (rpid && text && /^\d{3,}$/.test(String(rpid))) {
+        map.set(normKey(text), String(rpid));
+      }
+    };
+    for (const card of deepQueryAll(
+      document.body,
+      "bili-comment-renderer, bili-comment-reply-renderer"
+    )) {
+      const d = card.__data;
+      if (!d) continue;
+      add(d);
+      if (Array.isArray(d.replies)) d.replies.forEach(add);
+    }
+    rpidMap = map;
+    rpidMapAt = now;
+    return map;
+  }
+
+  function biliIdFrom(text) {
+    const key = normKey(text);
+    if (!key) return "";
+    const map = biliRpidMap();
+    if (map.has(key)) return map.get(key);
+    // 正文被截断/加了「回复 @某人 :」前缀时，用包含关系再试一次
+    for (const [k, v] of map) {
+      if (k.length >= 8 && (k.includes(key) || key.includes(k))) return v;
+    }
+    return "";
+  }
+
+  // 返回空字符串 = 「这条还没有 rpid」。调用方要**跳过**它，等下一轮再收，
+  // 绝不能用正文哈希顶上（那样链接永远定位不到评论，也没法删）。
   function biliId(card) {
     // ★ 线上评论区是 Lit 组件，rpid 不在任何属性上，而是在组件的响应式数据里：
     //   卡片元素上有 __data = {rpid, rpid_str, oid, type, mid, member:{mid}, ...}
@@ -615,18 +666,38 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       const m = (a.getAttribute("href") || "").match(/#reply(\d+)/);
       if (m) return m[1];
     }
+    // 最后：拿正文去索引里换 rpid（父楼的 replies 数组里通常有）
+    const byText = biliIdFrom(textOf(card));
+    if (byText) return byText;
     return "";
   }
 
   // 这条评论的「原始数据」——删评论要用 oid / type / rpid / 作者 mid
+  // 组件数据不一定在卡片上（见 biliId 的说明），所以每一项都要有兜底。
+  function biliOid(card) {
+    const d = (card && card.__data) || null;
+    if (d && (d.oid_str || d.oid)) return String(d.oid_str || d.oid);
+    if (card && card.__oid) return String(card.__oid);
+    // bili-comments 上的 data-params="1,117705021595025"：第二个就是稿件 oid
+    const host = deepQuery(document.body, "bili-comments");
+    const p = host && host.getAttribute("data-params");
+    if (p) {
+      const parts = String(p).split(",");
+      if (parts.length > 1 && /^\d+$/.test(parts[1].trim())) return parts[1].trim();
+    }
+    return "";
+  }
+
   function biliData(card) {
     const d = (card && card.__data) || null;
-    if (!d) return null;
+    const rpid = (d && (d.rpid_str || d.rpid)) || biliId(card);
+    const oid = biliOid(card);
+    if (!rpid || !oid) return null;
     return {
-      rpid: String(d.rpid_str || d.rpid || ""),
-      oid: String(d.oid_str || d.oid || ""),
-      type: String(d.type || "1"),
-      mid: String((d.member && d.member.mid) || d.mid || ""),
+      rpid: String(rpid),
+      oid: String(oid),
+      type: String((d && d.type) || card.__type || "1"),
+      mid: String((d && ((d.member && d.member.mid) || d.mid)) || ""),
     };
   }
 
@@ -770,9 +841,12 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       // 跟踪参数，带进库里又长又没用。换成 #reply<rpid> 就能直接定位到那条评论：
       //   https://www.bilibili.com/video/BV1v9ykzGEx2/#reply321942584897
       const base = location.origin + location.pathname;
+      // ★ 拿不到 rpid 时**不再**用正文哈希顶上：哈希主键的条目点开只能到视频页、
+      //   定位不到评论，也删不掉，纯属垃圾数据。返回空 id，调用方跳过，
+      //   等组件的 __data 到位后下一轮扫描会正常收进来。
       return {
-        id: id || "h" + hash(textOf(node).slice(0, 160)),
-        url: id ? base + "#reply" + id : base,
+        id: id || "",
+        url: id ? base + "#reply" + id : "",
         handle: "",
       };
     }
@@ -934,6 +1008,10 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         }
         const item = extract(node, me, status);
         if (!item) {
+          // B 站：拿不到 rpid 就整条跳过（不采集、也不画胶囊）。
+          // 用正文哈希兜底的话，条目点开定位不到评论、也删不掉，是纯垃圾数据；
+          // 组件的 __data 到位后下一轮扫描会正常收进来。
+          if (PLATFORM === "bilibili") continue;
           // 收不进来（比如帖子详情页的主楼没有自己的 status 链接，
           // 只有引用块里那个）也要能上标签 —— 用正文哈希当 key。
           const ownText = textOf(node).trim();
