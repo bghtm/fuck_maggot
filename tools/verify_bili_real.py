@@ -71,13 +71,16 @@ PROBE = r"""
     var body = inner || rich || null;
     var badge = deep(root, '.maggot-badge', 0)[0] || null;
     var mask = deep(root, '.maggot-mask-row', 0)[0] || null;
+    var rpid = (card.__data && (card.__data.rpid_str || card.__data.rpid)) || '';
+    var dbg = dbgRows[i] || {};
     return {
       kind: card.tagName.toLowerCase(),
-      id: card.getAttribute('data-id') || '',
+      id: String(rpid || dbg.id || ''),
       text: body ? raw(body, 0).replace(/\s+/g, ' ').trim() : '',
       badge: badge ? (badge.textContent || '').replace(/\s+/g, ' ').trim() : '',
       masked: !!mask,
-      avatar: ((dbgRows[i] || {}).avatar) || ''
+      avatar: dbg.avatar || '',
+      url: dbg.url || ''
     };
   });
   return JSON.stringify({
@@ -122,18 +125,56 @@ EXPAND = r"""
 """
 
 
+def load_jar() -> dict:
+    """有 secrets/cookies_bilibili.json 就带上 —— 登录后能看到全部评论，
+    未登录只给前 20 条，测不出「有些评论」那些问题。"""
+    path = ROOT / "secrets" / "cookies_bilibili.json"
+    if not path.exists():
+        return {}
+    try:
+        from fuck_maggot.cookies import parse_cookie_text
+
+        return parse_cookie_text(path.read_text(encoding="utf-8-sig"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def set_cookies(pg, jar: dict) -> None:
+    if not jar:
+        return
+    pg.call("Network.enable")
+    for name, value in jar.items():
+        if not name or value is None:
+            continue
+        try:
+            pg.call(
+                "Network.setCookie",
+                name=name,
+                value=str(value),
+                domain=".bilibili.com",
+                path="/",
+                secure=str(name).lower() in ("sessdata", "bili_jct", "buvid3", "sid", "buvid_fp")
+                or True,
+                httpOnly=str(name).lower() == "sessdata",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def main() -> int:
+    jar = load_jar()
     info = {}
     with cdp.Browser(port=9343, headless=True) as br:
         pg = br.new_page("about:blank")
         pg.call("Page.enable")
+        set_cookies(pg, jar)
         pg.inject(TRAP)
         pg.inject(JS)
         pg.goto(URL)
         # 视频页的评论区是懒加载的：滚到位置才会请求 + 渲染
-        time.sleep(6)
-        for _ in range(24):
-            pg.eval("window.scrollBy(0, 1000)")
+        time.sleep(7)
+        for _ in range(30):
+            pg.eval("window.scrollBy(0, 1200)")
             time.sleep(1.2)
             info = json.loads(pg.eval(PROBE) or "{}")
             rows = info.get("rows") or []
@@ -158,10 +199,14 @@ def main() -> int:
     fails = []
     if not rows:
         fails.append("页面上没找到任何评论（可能是懒加载没触发，或被风控挡了）")
+    blank = 0
     for r in rows:
         what = f"{r.get('kind')}/{r.get('id') or '(无id)'}"
         if not r.get("text"):
-            fails.append(f"{what}：没取到正文")
+            # 纯图片评论 / 已删除 / 折叠占位：没有正文就不采集，也不该有胶囊。
+            # 这是设计行为（以前会把页脚当成正文），单独计数，不算失败。
+            blank += 1
+            continue
         if not r.get("badge"):
             fails.append(f"{what}：没有胶囊")
         av = r.get("avatar") or ""
@@ -169,23 +214,41 @@ def main() -> int:
             fails.append(f"{what}：没取到头像")
         elif "/bfs/face/" not in av:
             fails.append(f"{what}：头像取错了 —— {av}")
+        # 链接：不能带 ?spm_id_from=...，且必须带 #reply<rpid>
+        url = r.get("url") or ""
+        rid = r.get("id") or ""
+        if "?" in url or "spm_id_from" in url:
+            fails.append(f"{what}：链接还带查询参数 —— {url}")
+        if not rid.isdigit():
+            fails.append(f"{what}：主键不是 rpid（{rid}）")
+        elif not url.endswith("#reply" + rid):
+            fails.append(f"{what}：链接没带 #reply{rid} —— {url}")
 
     top = [r for r in rows if r.get("kind") == "bili-comment-renderer"]
     sub = [r for r in rows if r.get("kind") == "bili-comment-reply-renderer"]
     print(f"真机 {info.get('url', '')}")
     print(f"面板：{info.get('version', '')}")
+    print(f"登录态：{'有 ck（' + str(len(jar)) + ' 项）' if jar else '无 ck（只会有前 20 条）'}")
     print(f"评论 {len(rows)} 条（顶层 {len(top)} / 楼中楼 {len(sub)}），失败 {len(fails)} 项")
-    for r in rows:
+    for r in rows[:12]:
         kind = "楼中楼" if r.get("kind") == "bili-comment-reply-renderer" else "顶层"
-        print(f"  · [{kind}] {(r.get('text') or '')[:40]}")
-        print(f"    胶囊：{r.get('badge') or '—'} | 脱敏：{'是' if r.get('masked') else '否'}"
-              f" | 头像：{(r.get('avatar') or '—')[-46:]}")
+        print(f"  · [{kind}] {(r.get('text') or '')[:36]}")
+        print(f"    胶囊：{r.get('badge') or '—'} | 头像：{(r.get('avatar') or '—')[-30:]}")
+        print(f"    链接：{r.get('url') or '—'}")
+    if len(rows) > 12:
+        print(f"  …… 还有 {len(rows) - 12} 条没逐条打印")
     if not sub:
         print("[!] 这次没展开出楼中楼（可能是没有楼中楼，或按钮文案变了）")
+    if blank:
+        print(f"[i] 有 {blank} 条卡片没有正文（纯图片 / 已删除 / 折叠占位）—— 按设计不采集")
+        if blank > max(3, len(rows) // 3):
+            fails.append(f"没正文的卡片太多（{blank}/{len(rows)}），正文提取可能又坏了")
     if info.get("diag"):
         print(f"诊断：{info['diag']}")
-    for f in fails:
+    for f in fails[:15]:
         print(f"[FAIL] {f}")
+    if len(fails) > 15:
+        print(f"[FAIL] …… 还有 {len(fails) - 15} 项")
     return 0 if rows and not fails else 1
 
 

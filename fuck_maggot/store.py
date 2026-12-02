@@ -346,27 +346,43 @@ class Store:
         # 新主键已经存在（比如同一条被采了两次）就不用升级了
         if self.conn.execute("SELECT 1 FROM items WHERE id = ?", (row["id"],)).fetchone():
             return False
-        twin = self.conn.execute(
-            "SELECT id FROM items WHERE COALESCE(platform,'x') = ? AND text = ? "
-            "AND screen_name = ? AND id LIKE ? AND id NOT LIKE ? LIMIT 1",
-            (item.platform, item.text, item.author.screen_name, prefix + "h%", row["id"]),
-        ).fetchone()
-        if twin is None:
-            return False
-        old_id = twin["id"]
-        if self.is_deleted(old_id):
-            return False
-        self.conn.execute(
-            "UPDATE items SET id = ?, url = ? WHERE id = ?",
-            (row["id"], item.url or "", old_id),
-        )
-        self.conn.execute("UPDATE actions SET item_id = ? WHERE item_id = ?", (row["id"], old_id))
-        self.conn.execute(
-            "INSERT OR IGNORE INTO deleted (id, at) VALUES (?, ?)",
-            (old_id, iso(now_utc())),
-        )
-        self.conn.commit()
-        return True
+        # 老行按「同平台 + 同作者」捞出来，再按**去掉空白**的正文比对 ——
+        # 同一条评论两次采到的正文可能差个空格/换行，SQL 直接比会漏。
+        def norm(value: str) -> str:
+            return "".join((value or "").split()).casefold()
+
+        target = norm(item.text)
+        for twin in self.conn.execute(
+            "SELECT id, text FROM items WHERE COALESCE(platform,'x') = ? "
+            "AND screen_name = ? AND id LIKE ?",
+            (item.platform, item.author.screen_name, prefix + "h%"),
+        ).fetchall():
+            old_text = norm(twin["text"])
+            # 完全一样，或者一边包含另一边（老版本会把「回复 @某人 :」这种前缀
+            # 一起算进正文，新版本去掉了；也有的老版本被截断过）
+            same = old_text == target
+            if not same:
+                short, long_ = sorted((old_text, target), key=len)
+                same = len(short) >= 8 and short in long_
+            if not same:
+                continue
+            old_id = twin["id"]
+            if self.is_deleted(old_id):
+                return False
+            self.conn.execute(
+                "UPDATE items SET id = ?, url = ? WHERE id = ?",
+                (row["id"], item.url or "", old_id),
+            )
+            self.conn.execute(
+                "UPDATE actions SET item_id = ? WHERE item_id = ?", (row["id"], old_id)
+            )
+            self.conn.execute(
+                "INSERT OR IGNORE INTO deleted (id, at) VALUES (?, ?)",
+                (old_id, iso(now_utc())),
+            )
+            self.conn.commit()
+            return True
+        return False
 
     def save_verdict(self, verdict: Verdict) -> None:
         self.conn.execute(

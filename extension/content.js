@@ -144,7 +144,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.0.7';
+  const SCRIPT_VERSION = '2.0.8';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -456,15 +456,24 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   }
 
   function biliAuthor(card) {
+    // 组件数据里有权威的 nickname + mid，比从 DOM 里抠文字稳
+    const member = (card.__data && card.__data.member) || null;
     const el = biliNameEl(card);
-    const name = deepText(el);
+    const domName = deepText(el);
+    if (member) {
+      const name = String(member.uname || "").trim();
+      const mid = String(member.mid || "").trim();
+      if (name || mid) {
+        return { id: mid, screen_name: mid || name, name: name || mid };
+      }
+    }
     // uid：优先从链接里拿（space.bilibili.com/<uid>）
     const root = card.shadowRoot || card;
     for (const a of deepQueryAll(root, 'a[href*="space.bilibili.com"]')) {
       const m = (a.getAttribute("href") || "").match(/space\.bilibili\.com\/(\d+)/);
-      if (m) return { id: m[1], screen_name: m[1], name: name || m[1] };
+      if (m) return { id: m[1], screen_name: m[1], name: domName || m[1] };
     }
-    return { id: "", screen_name: name || "", name: name || "" };
+    return { id: "", screen_name: domName || "", name: domName || "" };
   }
 
   // 用户头像只认 /bfs/face/。B 站同一个评论区里还塞着别的 <img>：
@@ -514,6 +523,17 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   function biliAvatar(card) {
     const root = card.shadowRoot || card;
+    // 0. 最快也最准：组件的响应式数据里就带着作者头像
+    const member = (card.__data && card.__data.member) || null;
+    if (member) {
+      const direct = tidyFace(member.avatar);
+      if (direct) return direct;
+      const item = member.avatar_item || {};
+      for (const key of ["url", "src", "uri"]) {
+        const url = tidyFace(item[key]);
+        if (url) return url;
+      }
+    }
     const cands = [];
     // 1. 明确的头像组件
     const avatars = deepQueryAll(
@@ -1653,7 +1673,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       cards: list.length,
       seen: seen.size,
       cached: scoreCache.size,
-      rows: list.slice(0, 8).map((c) => {
+      rows: list.slice(0, 500).map((c) => {
         const t = textOf(c);
         let score = null;
         let err = "";

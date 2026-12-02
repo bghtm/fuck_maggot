@@ -231,6 +231,28 @@ class StoreTests(unittest.TestCase):
         self.assertIsNotNone(upgraded)
         self.assertIn("#reply325614671856", upgraded["url"])
 
+    def test_hash_item_upgrades_even_with_reply_prefix(self):
+        """老版本会把「回复 @某人 :」算进正文，新版本去掉了 —— 也要认成同一条。"""
+        self.store.add_item(
+            Item(
+                id="hdeadbeef",
+                text="回复 @兰利抽象工作室 :火星了。而且当时跟他关系比较近的人也很多",
+                platform="bilibili",
+                url="https://www.bilibili.com/video/BV1v9ykzGEx2/",
+                author=Author(id="407445239", screen_name="407445239"),
+            )
+        )
+        fresh = Item(
+            id="325657118800",
+            text="火星了。而且当时跟他关系比较近的人也很多",
+            platform="bilibili",
+            url="https://www.bilibili.com/video/BV1v9ykzGEx2/#reply325657118800",
+            author=Author(id="407445239", screen_name="407445239"),
+        )
+        self.assertFalse(self.store.add_item(fresh))
+        self.assertIsNone(self.store.item("bilibili:hdeadbeef"))
+        self.assertIsNotNone(self.store.item("bilibili:325657118800"))
+
     def test_my_handles(self):
         self.store.set_my_handles(["main_one", "alt_one"])
         self.assertEqual(self.store.me(), "main_one")
