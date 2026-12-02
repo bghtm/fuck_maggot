@@ -663,7 +663,7 @@ class Handler(BaseHTTPRequestHandler):
             with Store(self.app.cfg.db_path) as store:
                 removed = store.delete_nolink()
             return self._json(
-                {"ok": True, "message": f"清掉 {removed} 条没有推文 ID 的条目"}
+                {"ok": True, "message": f"清掉 {removed} 条定位不到原帖的条目"}
             )
         return self._json({"ok": False, "message": "not found"}, 404)
 
@@ -1650,10 +1650,11 @@ font-size:11px;margin-left:4px}
     <button id="clearSafe">清空安全内容（<span id="safeCount">0</span> 条）</button>
     <button id="clearAll" class="b-block">全部清空（<span id="allCount">0</span> 条）</button>
   </div>
-  <p class="evid" style="margin-top:14px">修数据用：早期版本会收进一些**没有推文 ID** 的卡片，
-  那种条目的作者是猜出来的，可能张冠李戴。</p>
+  <p class="evid" style="margin-top:14px">修数据用：早期版本会收进一些**定位不到原帖**的条目 ——
+  推特是没有推文 ID（作者是猜出来的），B 站是没有 <code>#reply&lt;rpid&gt;</code>
+  （点开只能到视频页，定位不到哪条评论）。</p>
   <div class="qacts">
-    <button id="purgeNolink">清掉没有推文 ID 的条目（<span id="nolinkCount">0</span> 条）</button>
+    <button id="purgeNolink">清掉定位不到原帖的条目（<span id="nolinkCount">0</span> 条）</button>
   </div>
 </div></div>
 

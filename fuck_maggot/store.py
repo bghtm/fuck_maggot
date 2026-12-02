@@ -559,20 +559,25 @@ class Store:
         self.conn.commit()
         return True
 
-    def count_nolink(self) -> int:
-        """有多少条根本没解析到推文 ID（作者多半是猜的）。
+    def _no_permalink(self, platform: str, item_id: str, url: str) -> bool:
+        """这条有没有「能定位到原帖的链接」。
 
-        只看推特：B 站条目的链接里没有 /status/，以前会被一起算进来，
-        于是「清理没有推文 ID 的条目」会把整个 B 站库清空。
+        推特看 /status/<id>；B 站看 #reply<rpid>（缺了它点开只能到视频页，
+        定位不到是哪条评论 —— 早期扩展拿不到 rpid，只能用正文哈希当主键）。
         """
+        if platform == "x":
+            return not _STATUS_URL.search(url or "")
+        if platform == "bilibili":
+            return "#reply" not in (url or "")
+        # 以后新增的平台：有链接就算有
+        return not (url or "").strip()
+
+    def count_nolink(self) -> int:
+        """有多少条拿不到原帖定位链接（推特没有推文 ID / B 站没有 #reply）。"""
         rows = self.conn.execute(
             "SELECT id, url, COALESCE(platform,'x') AS p FROM items"
         ).fetchall()
-        return sum(
-            1
-            for r in rows
-            if r["p"] == "x" and not _STATUS_URL.search(r["url"] or "")
-        )
+        return sum(1 for r in rows if self._no_permalink(r["p"], r["id"], r["url"]))
 
     def delete_nolink(self) -> int:
         rows = self.conn.execute(
@@ -580,9 +585,9 @@ class Store:
         ).fetchall()
         count = 0
         for row in rows:
-            if row["p"] != "x":
-                continue
-            if not _STATUS_URL.search(row["url"] or "") and self.delete_item(row["id"]):
+            if self._no_permalink(row["p"], row["id"], row["url"]) and self.delete_item(
+                row["id"]
+            ):
                 count += 1
         return count
 

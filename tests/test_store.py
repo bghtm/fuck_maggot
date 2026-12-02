@@ -253,6 +253,38 @@ class StoreTests(unittest.TestCase):
         self.assertIsNone(self.store.item("bilibili:hdeadbeef"))
         self.assertIsNotNone(self.store.item("bilibili:325657118800"))
 
+    def test_delete_nolink_covers_both_platforms(self):
+        """没有原帖定位链接的都算：推特没 /status/、B 站没 #reply。"""
+        self.store.add_item(
+            Item(id="t_ok", text="x", url="https://x.com/a/status/123", author=Author(id="a1"))
+        )
+        self.store.add_item(Item(id="t_bad", text="y", url="https://x.com/a", author=Author(id="a2")))
+        self.store.add_item(
+            Item(
+                id="1",
+                text="有 rpid 的评论",
+                platform="bilibili",
+                url="https://www.bilibili.com/video/BV1xx/#reply321",
+                author=Author(id="b1"),
+            )
+        )
+        self.store.add_item(
+            Item(
+                id="h1234",
+                text="老评论",
+                platform="bilibili",
+                url="https://www.bilibili.com/video/BV1xx/",
+                author=Author(id="b2"),
+            )
+        )
+        self.assertEqual(self.store.count_nolink(), 2)
+        self.assertEqual(self.store.delete_nolink(), 2)
+        left = {r["id"] for r in self.store.conn.execute("SELECT id FROM items")}
+        self.assertIn("t_ok", left)
+        self.assertIn("bilibili:1", left)
+        self.assertNotIn("t_bad", left)
+        self.assertNotIn("bilibili:h1234", left)
+
     def test_my_handles(self):
         self.store.set_my_handles(["main_one", "alt_one"])
         self.assertEqual(self.store.me(), "main_one")
