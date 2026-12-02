@@ -22,6 +22,7 @@ from .cookies import load_cookies, parse_cookie_text
 DEL_URL = "https://api.bilibili.com/x/v2/reply/del"
 RELATION_URL = "https://api.bilibili.com/x/relation/modify"
 VIEW_URL = "https://api.bilibili.com/x/web-interface/view"
+NAV_URL = "https://api.bilibili.com/x/web-interface/nav"
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"
@@ -87,6 +88,28 @@ def _request(url: str, jar: dict[str, str], *, data: bytes | None = None) -> dic
         raise BiliError(f"HTTP {exc.code} {body}") from exc
     except (urllib.error.URLError, TimeoutError) as exc:
         raise BiliError(f"连不上 B 站：{exc}") from exc
+
+
+def nav_profile(cfg) -> dict:
+    """我自己的 B 站账号（界面右上角要显示）。没登录/没 cookie 就返回空。"""
+    jar = load_bili_cookies(cfg)
+    if not jar.get("SESSDATA"):
+        return {}
+    try:
+        data = _request(NAV_URL, jar)
+    except BiliError:
+        return {}
+    d = data.get("data") or {}
+    if not d.get("isLogin"):
+        return {}
+    face = str(d.get("face") or "")
+    if face.startswith("//"):
+        face = "https:" + face
+    return {
+        "id": str(d.get("mid") or ""),
+        "name": str(d.get("uname") or ""),
+        "avatar": face,
+    }
 
 
 def bvid_of(url: str) -> str:

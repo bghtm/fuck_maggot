@@ -346,6 +346,22 @@ class GuiTests(unittest.TestCase):
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(ctx.exception.code, 403)
 
+    def test_cookies_endpoint_prefills_saved(self):
+        """设置弹窗的默认文本 = 上次保存的那份 ck。"""
+        from fuck_maggot.cookies import save_cookies
+
+        save_cookies(
+            self.cfg.cookies_path_for("bilibili"),
+            {"SESSDATA": "abc", "bili_jct": "xyz"},
+        )
+        data = self.get("/api/cookies?platform=bilibili")
+        self.assertTrue(data["ok"])
+        self.assertIn("SESSDATA=abc", data["text"])
+        self.assertIn("bili_jct=xyz", data["text"])
+        # 没存过的平台返回空，不报错
+        other = self.get("/api/cookies?platform=x")
+        self.assertTrue(other["ok"])
+
     def test_ingest_reports_script_version(self):
         """扩展上报版本号 —— 顶栏靠它显示「页面上跑的是哪一版」。
 

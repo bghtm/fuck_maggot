@@ -94,6 +94,10 @@ class App:
     last_ingest: float = 0.0
     lexicon_warnings: list = field(default_factory=list)
     api_override: object = None  # 测试用：塞一个假 XApi
+    # B 站「我是谁」——右上角要显示，缓存 10 分钟，别每次刷新都打 API
+    bili_profile: dict = field(default_factory=dict)
+    bili_profile_at: float = 0.0
+    bili_profile_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def reload_lexicon(self) -> None:
         entries, warnings = load_for(self.cfg)
@@ -587,6 +591,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._html(MOCK_PAGE)
         if not self._token_ok(token):
             return self._json({"ok": False, "message": "token 不对"}, 403)
+        if parsed.path == "/api/cookies":
+            # 把已经存过的那份 cookie 原样回给设置弹窗（默认文本），
+            # 用户点开就能看见、改几个字再存，不用重新去 F12 复制
+            platform = platforms.normalize((query.get("platform") or ["x"])[0])
+            path = Path(self.app.cfg.cookies_path_for(platform))
+            if not path.exists():
+                return self._json({"ok": True, "text": "", "exists": False})
+            try:
+                jar = load_cookies(path)
+            except SystemExit:
+                return self._json({"ok": True, "text": "", "exists": True})
+            text = "; ".join(f"{k}={v}" for k, v in sorted(jar.items()))
+            return self._json({"ok": True, "text": text, "exists": True})
         if parsed.path == "/api/state":
             return self._json(self._state())
         if parsed.path == "/api/items":
@@ -1100,6 +1117,30 @@ class Handler(BaseHTTPRequestHandler):
         }
 
     # —— 状态 ——
+    def _bili_profile(self) -> dict:
+        """我自己的 B 站账号：缓存 10 分钟，取不到就返回空（界面显示「未设置」）。"""
+        app = self.app
+        try:
+            path = Path(app.cfg.cookies_path_for("bilibili"))
+        except Exception:  # noqa: BLE001
+            return {}
+        if not path.exists():
+            return {}
+        now = time.time()
+        if app.bili_profile and now - app.bili_profile_at < 600:
+            return app.bili_profile
+        if not app.bili_profile_lock.acquire(blocking=False):
+            return app.bili_profile  # 正在取，先用旧的
+        try:
+            prof = bili.nav_profile(app.cfg)
+            app.bili_profile = prof or {}
+            app.bili_profile_at = now
+        except Exception:  # noqa: BLE001 - 网络问题不该拖垮界面
+            app.bili_profile_at = now
+        finally:
+            app.bili_profile_lock.release()
+        return app.bili_profile or {}
+
     def _state(self) -> dict:
         with Store(self.app.cfg.db_path) as store:
             stats = store.stats()
@@ -1137,6 +1178,7 @@ class Handler(BaseHTTPRequestHandler):
             "ingested": self.app.ingested,
             "last_ingest": int(time.time() - self.app.last_ingest) if self.app.last_ingest else -1,
             "collector": collector,
+            "bili": self._bili_profile(),
         }
         with self.app._lock:
             job = self.app.job
@@ -1600,9 +1642,13 @@ font-size:11px;margin-left:4px}
   <div class="brand">蛆除打辱<small>蛆虫扫地机</small></div>
   <div class="stat" id="stat">…</div>
   <div class="spacer"></div>
-  <button class="mechip" id="mechip" title="点这里设置 cookie">
+  <button class="mechip" id="mechip" title="点这里设置推特 cookie">
     <span class="ava" id="meava">?</span>
-    <span class="metext"><b id="mename">未设置</b><span id="mesub">点这里设置 cookie</span></span>
+    <span class="metext"><b id="mename">未设置</b><span id="mesub">点这里设置推特 cookie</span></span>
+  </button>
+  <button class="mechip" id="bchip" title="点这里设置 B 站 cookie">
+    <span class="ava" id="bava">B</span>
+    <span class="metext"><b id="bname">B站未设置</b><span id="bsub">点这里设置 B 站 ck</span></span>
   </button>
   <button id="refresh"><span id="spin">⟳</span> 刷新</button>
   <button id="auditOpen">处理记录</button>
@@ -1656,15 +1702,19 @@ font-size:11px;margin-left:4px}
   <div class="qhead"><span>设置 cookie</span><button id="setupClose">关闭</button></div>
   <div style="margin:8px 0 4px"><button class="ctab active" data-ck="x">推特</button>
     <button class="ctab" data-ck="bilibili">B站</button></div>
-  <p class="evid">没有 cookie 也能用：采集、导入、打分、看界面都不需要它。只有「拉黑」要。
-  在浏览器登录 x.com → F12 → Network → 点任一请求 → 复制请求头里 <b>Cookie</b> 整行；
-  或者只填 <b>auth_token</b> 和 <b>ct0</b> 两项。</p>
+  <p class="evid" id="setupHint">没有 cookie 也能用：采集、导入、打分、看界面都不需要它。
+  只有「拉黑」和「删 B 站评论」要。<br>
+  <b>推特</b>：登录 x.com → F12 → Network → 点任一请求 → 复制请求头里 <b>Cookie</b> 整行，
+  或者只填 <b>auth_token</b> 和 <b>ct0</b>。<br>
+  <b>B站</b>：登录后 F12 → Application → Cookies，至少要有 <b>SESSDATA</b>；
+  拉黑 / 删评论还需要 <b>bili_jct</b>。</p>
   <textarea id="setupCookies" class="setup-in" placeholder="auth_token=xxxx; ct0=yyyy   （整段 Cookie 直接粘也行）"></textarea>
   <input id="setupHandle" class="setup-in line" placeholder="你的 handle（可选，例如 bghtmqwq）">
   <div class="qacts"><button id="setupSave" class="b-open">保存</button>
     <button id="setupLater">以后再说</button></div>
   <p class="evid" id="setupMsg"></p>
-  <p class="evid">cookie 只写进本机的 <code>secrets/cookies.json</code>，不上传任何地方。</p>
+  <p class="evid">cookie 只写进本机的
+  <code>secrets/cookies.json</code>（B 站是 <code>cookies_bilibili.json</code>），不上传任何地方。</p>
 </div></div>
 
 <div class="modal" id="auditModal"><div class="sheet" style="width:min(1080px,100%)">
@@ -1915,7 +1965,7 @@ function renderStats(s){
   renderMe(s);
 }
 
-// 右上角：我自己的头像 / 名称 / handle / id
+// 右上角：推特 + B 站两个账号块（不再显示那串 id）
 function renderMe(s){
   const initial = (s.me_name || s.me || "?").trim().slice(0, 1).toUpperCase() || "?";
   el("meava").innerHTML = s.me_avatar
@@ -1924,12 +1974,23 @@ function renderMe(s){
   el("mename").textContent = s.me_name || (s.me ? "@" + s.me : "未设置 cookie");
   const bits = [];
   if(s.me) bits.push("@" + s.me);
-  if(s.me_id) bits.push("id " + s.me_id);
-  el("mesub").textContent = bits.join(" · ") || "点这里设置 cookie";
+  el("mesub").textContent = bits.join(" · ") || "点这里设置推特 cookie";
   el("mechip").classList.toggle("warn", !!s.needs_cookies);
+
+  // B 站：显示昵称 + uid（短的，不占地方）；没存 ck 就提示去设置
+  const b = s.bili || {};
+  if(el("bava")){
+    el("bava").innerHTML = b.avatar
+      ? `<img src="${esc(b.avatar)}" alt="" referrerpolicy="no-referrer">`
+      : "B";
+    el("bname").textContent = b.name || "B站未设置";
+    el("bsub").textContent = b.id ? "uid " + b.id : "点这里设置 B 站 ck";
+    el("bchip").classList.toggle("warn", !b.name);
+  }
+
   if(s.needs_cookies && !setupShown){
     setupShown = true;
-    openSetup();
+    openSetup("x");
   }
 }
 
@@ -2356,30 +2417,53 @@ el("purgeNolink").addEventListener("click", async ()=>{
 // —— 设置 cookie ——
 let setupShown = false;
 
-function openSetup(){
-  el("setupModal").classList.add("on");
-  el("setupMsg").textContent = "";
-}
-
-el("mechip").addEventListener("click", openSetup);
-el("setupClose").addEventListener("click", ()=> el("setupModal").classList.remove("on"));
-el("setupLater").addEventListener("click", ()=> el("setupModal").classList.remove("on"));
-el("setupModal").addEventListener("click", (e)=>{
-  if(e.target.id === "setupModal") el("setupModal").classList.remove("on");
-});
 let ckPlatform = "x";
 const CK_HINT = {
   x: "auth_token=xxxx; ct0=yyyy   （整段 Cookie 直接粘也行）",
   bilibili: "SESSDATA=xxxx; bili_jct=yyyy; DedeUserID=zzzz   （B 站登录后 F12 → Application → Cookies）",
 };
+
+// 点开设置时，编辑框里默认就是**之前存过的那份 ck**，改几个字再存就行
+async function fillSavedCookies(){
+  el("setupMsg").textContent = "";
+  el("setupCookies").value = "";
+  const r = await api("/api/cookies?platform=" + encodeURIComponent(ckPlatform));
+  if(r && r.ok && r.text){
+    el("setupCookies").value = r.text;
+    el("setupMsg").textContent = "已载入上次保存的 ck（改完直接点保存）";
+  } else if(r && r.ok && r.exists === false){
+    el("setupMsg").textContent = "还没有存过这类 ck";
+  }
+}
+
+function openSetup(platform){
+  if(platform){
+    ckPlatform = platform;
+    document.querySelectorAll("[data-ck]").forEach(b=>{
+      b.classList.toggle("active", b.dataset.ck === ckPlatform);
+    });
+    el("setupCookies").placeholder = CK_HINT[ckPlatform] || CK_HINT.x;
+    el("setupHandle").style.display = ckPlatform === "x" ? "" : "none";
+  }
+  el("setupModal").classList.add("on");
+  fillSavedCookies();
+}
+
+el("mechip").addEventListener("click", ()=> openSetup("x"));
+if(el("bchip")) el("bchip").addEventListener("click", ()=> openSetup("bilibili"));
+el("setupClose").addEventListener("click", ()=> el("setupModal").classList.remove("on"));
+el("setupLater").addEventListener("click", ()=> el("setupModal").classList.remove("on"));
+el("setupModal").addEventListener("click", (e)=>{
+  if(e.target.id === "setupModal") el("setupModal").classList.remove("on");
+});
 document.querySelectorAll("[data-ck]").forEach(btn=>{
   btn.addEventListener("click", ()=>{
     document.querySelectorAll("[data-ck]").forEach(b=>b.classList.remove("active"));
     btn.classList.add("active");
     ckPlatform = btn.dataset.ck || "x";
-    el("setupMsg").textContent = "";
     el("setupCookies").placeholder = CK_HINT[ckPlatform] || CK_HINT.x;
     el("setupHandle").style.display = ckPlatform === "x" ? "" : "none";
+    fillSavedCookies();
   });
 });
 
