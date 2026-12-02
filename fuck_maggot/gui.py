@@ -732,18 +732,44 @@ class Handler(BaseHTTPRequestHandler):
     def _bili_report(self, ids: list[str], reason: int = 4) -> dict:
         if not ids:
             return {"ok": False, "message": "没勾选任何评论"}
+        rows: dict[str, dict] = {}
         pairs: list[tuple[str, str]] = []
         with Store(self.app.cfg.db_path) as store:
             for item_id in ids:
                 row = store.item(item_id)
                 if row is None or (row["platform"] or "x") != "bilibili":
                     continue
+                rows[item_id] = {k: row[k] for k in row.keys()}
                 pairs.append((item_id, row["url"] or ""))
         if not pairs:
             return {"ok": False, "message": "选中的里面没有 B 站评论"}
         res = bili.report_many(self.app.cfg, pairs, reason)
+        label = bili.REPORT_REASONS.get(reason, str(reason))
+        # 举报成功的：记一条处理记录（写「已举报」），再把条目收进「已处理」
+        ok_ids = [r["id"] for r in res.get("results", []) if r.get("ok")]
+        if ok_ids:
+            with Store(self.app.cfg.db_path) as store:
+                for item_id in ok_ids:
+                    row = rows.get(item_id) or {}
+                    store.record_action(
+                        str(row.get("author_id") or row.get("screen_name") or ""),
+                        "report",
+                        screen_name=str(row.get("screen_name") or ""),
+                        dry_run=False,
+                        ok=True,
+                        detail=f"理由：{label}",
+                        item_id=item_id,
+                        tweet_id=str(row.get("id") or item_id),
+                        score=float(row.get("score") or 0),
+                        labels=str(row.get("labels") or ""),
+                        reason="已举报",
+                        text=str(row.get("text") or ""),
+                        url=str(row.get("url") or ""),
+                    )
+                    store.delete_item(item_id)  # 进「已处理」，可恢复
+            res["collected"] = len(ok_ids)
         if res.get("ok"):
-            res["message"] = f"{res['message']}（理由：{bili.REPORT_REASONS.get(reason, reason)}）"
+            res["message"] = f"{res['message']}（理由：{label}，已归入已处理）"
         return res
 
     # —— 删 B 站评论 ——
@@ -1095,6 +1121,7 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "id": row["id"],
                     "at": _fmt(row["at"], tz),
+                    "action": row["action"] or "",
                     "screen_name": row["screen_name"] or row["user_id"] or "",
                     "user_id": row["user_id"] or "",
                     "tweet_id": row["tweet_id"] or "",
@@ -2337,9 +2364,13 @@ function buildTweetText(rows){
 function auditRow(r){
   const mode = r.dry_run
     ? '<span class="dot-dry">干跑</span>'
-    : (r.ok ? '<span class="dot-real">已拉黑</span>' : '<span class="dot-fail">失败</span>');
+    : (r.ok
+        ? `<span class="dot-real">${r.action === "report" ? "已举报" : "已拉黑"}</span>`
+        : '<span class="dot-fail">失败</span>');
   const labels = (r.labels || []).map(l => `<span class="lbl lbl-${LABEL_KEYS[l]||'x'}">${esc(l)}</span>`).join("");
-  const tweet = r.tweet_id ? `推文 ${esc(r.tweet_id)}` : "无推文 ID";
+  const tweet = r.tweet_id
+    ? ((/bilibili/.test(r.url || "") ? "评论 " : "推文 ") + esc(r.tweet_id))
+    : "无推文 ID";
   return `<div class="audit-row">
     <input type="checkbox" data-aid="${r.id}" ${auditPicked.has(r.id)?"checked":""}>
     ${mode}

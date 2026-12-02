@@ -346,6 +346,43 @@ class GuiTests(unittest.TestCase):
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(ctx.exception.code, 403)
 
+    def test_bili_report_marks_handled_and_logs(self):
+        """举报成功后：条目进「已处理」，处理记录写「已举报」。"""
+        from unittest import mock
+
+        with Store(self.cfg.db_path) as store:
+            store.add_item(
+                Item(
+                    id="321942584897",
+                    text="辱骂内容",
+                    platform="bilibili",
+                    url="https://www.bilibili.com/video/BV1v9ykzGEx2/#reply321942584897",
+                    author=Author(id="123", screen_name="123"),
+                )
+            )
+        fake = {
+            "ok": True,
+            "reported": 1,
+            "failed": 0,
+            "message": "已举报 1 条：举报已受理",
+            "results": [{"id": "bilibili:321942584897", "ok": True, "message": "举报已受理"}],
+        }
+        with mock.patch("fuck_maggot.gui.bili.report_many", return_value=fake):
+            res = self.post("/api/bili_report", {"ids": ["bilibili:321942584897"]})
+        self.assertTrue(res["ok"], res)
+        self.assertIn("已归入已处理", res["message"])
+        # 条目已从待处理里收走（进回收站，可恢复）
+        with Store(self.cfg.db_path) as store:
+            self.assertIsNone(store.item("bilibili:321942584897"))
+        # 处理记录里有一条 action=report、原因「已举报」
+        log = self.get("/api/actions")
+        self.assertTrue(log["ok"])
+        reports = [x for x in log["items"] if x["action"] == "report"]
+        self.assertTrue(reports, log["items"][:3])
+        self.assertEqual(reports[0]["reason"], "已举报")
+        self.assertIn("人身攻击", reports[0]["detail"])
+        self.assertTrue(reports[0]["ok"])
+
     def test_cookies_endpoint_prefills_saved(self):
         """设置弹窗的默认文本 = 上次保存的那份 ck。"""
         from fuck_maggot.cookies import save_cookies
