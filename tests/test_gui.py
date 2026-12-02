@@ -346,6 +346,25 @@ class GuiTests(unittest.TestCase):
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(ctx.exception.code, 403)
 
+    def test_ingest_reports_script_version(self):
+        """扩展上报版本号 —— 顶栏靠它显示「页面上跑的是哪一版」。
+
+        这个字段曾经因为 gui.py 少 import iso 直接 500，
+        表现就是「采集器连不上软件」，所以专门钉一条测试。
+        """
+        res = self._ingest(
+            {
+                "items": [{"id": "v1", "text": "版本测试", "screen_name": "u"}],
+                "script_version": "2.0.9",
+                "platform": "bilibili",
+            },
+            {"X-Maggot-Token": "maggot-local"},
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["added"], 1)
+        state = self.get("/api/state")
+        self.assertEqual(state["collector"], "2.0.9")
+
     def test_ingest_from_x_origin(self):
         res = self._ingest(
             {"items": [{"id": "ing2", "text": "路过看看", "screen_name": "passer"}]},
