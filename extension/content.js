@@ -35,13 +35,16 @@
   const PANEL_ID = 'fuck-maggot-panel';
 // ==MAGGOT-LEXICON-START==
 // 这段由 tools/gen_js_lexicon.py 自动生成，别手改；改词表后重跑它。
-// 共 100 条（来源：lexicon.toml 或内置默认）
+// 共 103 条（来源：lexicon.toml 或内置默认）
 const LEXICON = [
   {"i":"zh.kuachu","c":"transphobia","t":"harassment","k":"substring","p":"跨畜","w":5.0,"l":"顺蛆"},
   {"i":"zh.kuachu.div","c":"transphobia","t":"harassment","k":"regex","p":"跨\\s*[÷➗／/]","w":4.0,"l":"顺蛆"},
-  {"i":"zh.nande","c":"transphobia","t":"harassment","k":"substring","p":"男的","w":1.5,"l":"顺蛆"},
+  {"i":"zh.nande","c":"transphobia","t":"harassment","k":"substring","p":"男的","w":1.5,"l":"顺蛆","m":1},
   {"i":"zh.nishinande","c":"transphobia","t":"harassment","k":"regex","p":"(?:你|妳|您)(?:就|本来|其实|明明|才|根本|说到底)?(?:是|就是|还是)(?:个|一个)?(?:男的|男人|公的|爷们)","w":4.5,"l":"顺蛆"},
   {"i":"zh.tashinande","c":"transphobia","t":"harassment","k":"regex","p":"(?:他|她)(?:就|本来|其实|明明|才|根本|说到底)?(?:是|就是|还是)(?:个|一个)?(?:男的|男人)","w":3.0,"l":"顺蛆"},
+  {"i":"zh.yongyuanshinande","c":"transphobia","t":"harassment","k":"regex","p":"(?:永远|一辈子|天生|生来|打出生|到死|死了也)(?:都|就|也)?(?:是|就是|只能当|改不了当)(?:个|一个)?(?:男的|男人|公的|爷们)","w":5.0,"l":"顺蛆"},
+  {"i":"zh.bianbuchengnvren","c":"transphobia","t":"harassment","k":"regex","p":"(?:男的|男人|男生|公的|爷们)?.{0,4}(?:永远|根本|从来|这辈子|一辈子)?(?:也)?(?:变不了|变不成|成不了|当不了|做不了)(?:女人|女的|女性|娘们)","w":5.0,"l":"顺蛆"},
+  {"i":"zh.gaibuliaoxingbie","c":"transphobia","t":"harassment","k":"regex","p":"(?:改不了|改不掉|变不了)(?:性别|染色体|基因|生理性别)","w":4.0,"l":"顺蛆"},
   {"i":"zh.zhuangnv","c":"transphobia","t":"harassment","k":"regex","p":"(?:装|扮|假扮)(?:女的|女人|女装)","w":3.0,"l":"顺蛆"},
   {"i":"zh.yanhuo","c":"transphobia","t":"harassment","k":"substring","p":"阉货","w":4.5,"l":"顺蛆"},
   {"i":"zh.renyao","c":"transphobia","t":"harassment","k":"substring","p":"人妖","w":4.0,"l":"顺蛆"},
@@ -144,7 +147,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.1.2';
+  const SCRIPT_VERSION = '2.1.3';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -1705,7 +1708,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const floor = typeof minWeight === "number" ? minWeight : MASK_MIN_WEIGHT;
     const found = [];
     for (const entry of LEXICON) {
-      if (!entry.p || entry.w < floor) continue;
+      // m=1 的词（比如「男的」）不论权重都打码：权重只管打分
+      if (!entry.p || (entry.w < floor && !entry.m)) continue;
       const sources = [];
       if (entry.k === "substring") {
         sources.push(escRe(entry.p));
@@ -1729,27 +1733,34 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
             rx.lastIndex += 1;
             continue;
           }
-          found.push([m.index, m.index + m[0].length]);
+          // 第三个值 = 硬打码（来自 mask 词条，比如「男的」）：整个打掉不留头字
+          found.push([m.index, m.index + m[0].length, !!entry.m]);
         }
       }
     }
     if (!found.length) return text;
     // 链接整段跳过：URL 里不该出现星号
     const urls = urlSpans(text);
-    const usable = urls.length ? found.filter((range) => !overlaps([range], urls)) : found;
+    const usable = urls.length
+      ? found.filter((range) => !overlaps([range], urls))
+      : found;
     if (!usable.length) return text;
     usable.sort((a, b) => a[0] - b[0]);
     const merged = [];
-    for (const [start, end] of usable) {
+    for (const [start, end, hard] of usable) {
       const last = merged[merged.length - 1];
-      if (last && start <= last[1]) last[1] = Math.max(last[1], end);
-      else merged.push([start, end]);
+      if (last && start <= last[1]) {
+        last[1] = Math.max(last[1], end);
+        last[2] = last[2] || hard;
+      } else {
+        merged.push([start, end, hard]);
+      }
     }
     let out = "";
     let cursor = 0;
-    for (const [start, end] of merged) {
+    for (const [start, end, hard] of merged) {
       const piece = text.slice(start, end);
-      const keep = piece.length <= 5 ? 1 : 2;
+      const keep = hard ? 0 : piece.length <= 5 ? 1 : 2;
       out += text.slice(cursor, start) + piece.slice(0, keep) + "*".repeat(piece.length - keep);
       cursor = end;
     }

@@ -66,6 +66,11 @@ class JsLexiconTests(unittest.TestCase):
             self.assertEqual(row["k"], entry.kind, f"{entry_id} kind 不一致")
             self.assertAlmostEqual(float(row["w"]), float(entry.weight), places=2)
             self.assertEqual(row["l"], label_of(entry) or "", f"{entry_id} label 不一致")
+            # mask 词条（「男的」这种）两边必须一致，否则页面上不糊、软件里糊
+            self.assertEqual(
+                bool(row.get("m")), bool(getattr(entry, "mask", False)),
+                f"{entry_id} mask 标记不一致，重跑生成器",
+            )
 
     def test_weights_block_present(self):
         text = USERSCRIPT.read_text(encoding="utf-8")

@@ -73,15 +73,33 @@ DEFAULT_ENTRIES: list[dict] = [
      "note": "跨÷ / 跨➗ 这类用除号代替畜字的写法"},
     # 「你是男的」这类误称 / 去人化。单说「男的」歧义太大（「我是男的」是自述），
     # 所以裸词只给低权重，真正冲着人说的才拉高。
+    # mask=true：低权重也打码 —— 用户要求屏幕上别看见这两个字，
+    # 但打分仍旧只算 1.5（自述不该进复核队列）。
     {"id": "zh.nande", "category": "transphobia", "tier": "harassment", "kind": "substring",
-     "pattern": "男的", "weight": 1.5,
-     "note": "单用歧义大：自述「我是男的」不该定罪；和攻击语气/辱骂同现才拉高"},
+     "pattern": "男的", "weight": 1.5, "mask": True,
+     "note": "单用歧义大：自述「我是男的」不该定罪；和攻击语气/辱骂同现才拉高。mask= 永远打码"},
     {"id": "zh.nishinande", "category": "transphobia", "tier": "harassment", "kind": "regex",
      "pattern": "(?:你|妳|您)(?:就|本来|其实|明明|才|根本|说到底)?(?:是|就是|还是)(?:个|一个)?(?:男的|男人|公的|爷们)",
      "weight": 4.5, "note": "对着人说「你就是男的」= 误称 / 去人化"},
     {"id": "zh.tashinande", "category": "transphobia", "tier": "harassment", "kind": "regex",
      "pattern": "(?:他|她)(?:就|本来|其实|明明|才|根本|说到底)?(?:是|就是|还是)(?:个|一个)?(?:男的|男人)",
      "weight": 3.0, "note": "第三人称版本；正常陈述里也可能出现，权重压低"},
+
+    # —— 身份否定（「你永远是男的」「变不成女人」）——
+    # 这是比单个「男的」重得多的信号：不是误称，是明确否认跨性别者的身份。
+    # 用户点名要高敏感，权重给到 5.0（进复核、接近拉黑线）；
+    # 要直接建议拉黑把权重调到 6.0 即可。
+    {"id": "zh.yongyuanshinande", "category": "transphobia", "tier": "harassment", "kind": "regex",
+     "pattern": "(?:永远|一辈子|天生|生来|打出生|到死|死了也)(?:都|就|也)?(?:是|就是|只能当|改不了当)"
+                "(?:个|一个)?(?:男的|男人|公的|爷们)",
+     "weight": 5.0, "note": "「你永远是男的」——否定跨性别身份"},
+    {"id": "zh.bianbuchengnvren", "category": "transphobia", "tier": "harassment", "kind": "regex",
+     "pattern": "(?:男的|男人|男生|公的|爷们)?.{0,4}(?:永远|根本|从来|这辈子|一辈子)?(?:也)?"
+                "(?:变不了|变不成|成不了|当不了|做不了)(?:女人|女的|女性|娘们)",
+     "weight": 5.0, "note": "「男的变不成女人」——否认跨性别身份的核心话术"},
+    {"id": "zh.gaibuliaoxingbie", "category": "transphobia", "tier": "harassment", "kind": "regex",
+     "pattern": "(?:改不了|改不掉|变不了)(?:性别|染色体|基因|生理性别)",
+     "weight": 4.0, "note": "「改不了性别」这类生物学断言式否定"},
     {"id": "zh.zhuangnv", "category": "transphobia", "tier": "harassment", "kind": "regex",
      "pattern": "(?:装|扮|假扮)(?:女的|女人|女装)", "weight": 3.0,
      "note": "「装女的」这类去人化说法"},
@@ -325,6 +343,10 @@ class Entry:
     kind: str
     pattern: str
     weight: float
+    # mask=True：不管权重多少都要打码。
+    # 用来处理「词本身很常见、单用不该定罪，但出现在屏幕上就该糊掉」的情况
+    # （比如「男的」—— 自述「我是男的」不该进队列，但别人指着你说「男的」也不想看见）。
+    mask: bool = False
     note: str = ""
     label: str = ""
     _regex: re.Pattern | None = field(default=None, repr=False, compare=False)
@@ -374,6 +396,7 @@ class Entry:
             "kind": self.kind,
             "pattern": self.pattern,
             "weight": self.weight,
+            "mask": self.mask,
             "note": self.note,
             "label": self.label,
         }
@@ -420,6 +443,7 @@ def parse_entries(raw_entries: list, *, origin: str = "builtin") -> tuple[list[E
                 kind=kind,
                 pattern=pattern,
                 weight=max(0.0, min(weight, 20.0)),
+                mask=bool(raw.get("mask")),
                 note=str(raw.get("note") or ""),
                 label=str(raw.get("label") or "").strip(),
             )

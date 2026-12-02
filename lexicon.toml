@@ -39,7 +39,8 @@ tier = "harassment"
 kind = "substring"
 pattern = "男的"
 weight = 1.5
-note = "单用歧义大：自述「我是男的」不该定罪；和攻击语气/辱骂同现才拉高"
+mask = true
+note = "单用歧义大：自述「我是男的」不该定罪；和攻击语气/辱骂同现才拉高。mask=true 表示不论权重都打码"
 
 [[entry]]
 id = "zh.nishinande"
@@ -58,6 +59,33 @@ kind = "regex"
 pattern = "(?:他|她)(?:就|本来|其实|明明|才|根本|说到底)?(?:是|就是|还是)(?:个|一个)?(?:男的|男人)"
 weight = 3.0
 note = "第三人称版本；正常陈述里也可能出现，权重压低"
+
+[[entry]]
+id = "zh.yongyuanshinande"
+category = "transphobia"
+tier = "harassment"
+kind = "regex"
+pattern = "(?:永远|一辈子|天生|生来|打出生|到死|死了也)(?:都|就|也)?(?:是|就是|只能当|改不了当)(?:个|一个)?(?:男的|男人|公的|爷们)"
+weight = 5.0
+note = "「你永远是男的」——否定跨性别身份"
+
+[[entry]]
+id = "zh.bianbuchengnvren"
+category = "transphobia"
+tier = "harassment"
+kind = "regex"
+pattern = "(?:男的|男人|男生|公的|爷们)?.{0,4}(?:永远|根本|从来|这辈子|一辈子)?(?:也)?(?:变不了|变不成|成不了|当不了|做不了)(?:女人|女的|女性|娘们)"
+weight = 5.0
+note = "「男的变不成女人」——否认跨性别身份的核心话术"
+
+[[entry]]
+id = "zh.gaibuliaoxingbie"
+category = "transphobia"
+tier = "harassment"
+kind = "regex"
+pattern = "(?:改不了|改不掉|变不了)(?:性别|染色体|基因|生理性别)"
+weight = 4.0
+note = "「改不了性别」这类生物学断言式否定"
 
 [[entry]]
 id = "zh.zhuangnv"

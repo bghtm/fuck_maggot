@@ -73,22 +73,42 @@ def url_spans(text: str) -> list[tuple[int, int]]:
 
 
 def spans(text: str, entries: list[Entry]) -> list[tuple[int, int]]:
-    found: list[tuple[int, int]] = []
+    return [span for span, _hard in spans_with_flag(text, entries)]
+
+
+def spans_with_flag(text: str, entries: list[Entry]) -> list[tuple[tuple[int, int], bool]]:
+    """返回 (区间, 是否硬打码)。
+
+    硬打码 = 来自 mask=True 的词（比如「男的」）—— 这种词一律全星号，不留头字。
+    只要一个区间被硬打码覆盖，整个合并后的区间都按全星号处理：
+    「男的变不成女人」→ 「*******」，而不是留着「男的」两个字。
+    """
+    found: list[tuple[int, int, bool]] = []
     for entry in entries:
-        if not entry.pattern or entry.weight < MASK_MIN_WEIGHT:
+        # mask=True 的词不论权重都打码（权重只管打分 —— 比如「男的」：
+        # 自述「我是男的」不该进队列，但屏幕上这两个字该糊掉）
+        if not entry.pattern or (entry.weight < MASK_MIN_WEIGHT and not entry.mask):
             continue
         for rx in _patterns_for(entry):
             for match in rx.finditer(text):
                 if match.end() > match.start():
-                    found.append((match.start(), match.end()))
+                    found.append((match.start(), match.end(), bool(entry.mask)))
     links = url_spans(text)
     if links:
         found = [
-            (start, end)
-            for start, end in found
+            (start, end, hard)
+            for start, end, hard in found
             if not any(start < link_end and end > link_start for link_start, link_end in links)
         ]
-    return _merge(found)
+    found.sort(key=lambda item: (item[0], item[1]))
+    merged: list[tuple[int, int, bool]] = []
+    for start, end, hard in found:
+        if merged and start <= merged[-1][1]:
+            prev_start, prev_end, prev_hard = merged[-1]
+            merged[-1] = (prev_start, max(prev_end, end), prev_hard or hard)
+        else:
+            merged.append((start, end, hard))
+    return [((start, end), hard) for start, end, hard in merged]
 
 
 def _merge(found: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -111,14 +131,15 @@ def _masked(match: str, keep: int) -> str:
 def mask_text(text: str, entries: list[Entry], *, keep: int | None = None) -> str:
     if not text:
         return text
-    found = _merge(spans(text, entries))
+    found = spans_with_flag(text, entries)
     if not found:
         return text
     out: list[str] = []
     cursor = 0
-    for start, end in found:
+    for (start, end), hard in found:
         piece = text[start:end]
-        k = keep if keep is not None else (1 if len(piece) <= 5 else 2)
+        # 硬打码的词整个人打掉（「男的」→「**」），其余按「≤5 保 1、否则保 2」
+        k = 0 if hard else (keep if keep is not None else (1 if len(piece) <= 5 else 2))
         out.append(text[cursor:start])
         out.append(_masked(piece, k))
         cursor = end

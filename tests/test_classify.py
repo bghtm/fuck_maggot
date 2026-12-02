@@ -84,6 +84,38 @@ class ShippedLexiconTests(unittest.TestCase):
             self.assertLess(verdict.score, 2.0, text)
             self.assertEqual(verdict.suggested, "ignore", text)
 
+    def test_identity_denial_is_high_sensitivity(self):
+        """「你永远是男的」「变不成女人」这类身份否定 —— 用户点名要高敏感。"""
+        cfg = load_config(REPO_ROOT)
+        entries, _ = load_for(cfg)
+        clf = Classifier(
+            entries, weights=cfg.weights, min_score_review=2.0, min_score_block=6.0
+        )
+        for text in (
+            "你永远是男的，变不成女人",
+            "男的变不成女人",
+            "永远都是个男的",
+            "改不了性别",
+        ):
+            verdict = clf.classify(make_item(text))
+            self.assertIn("顺蛆", verdict.labels, text)
+            self.assertGreaterEqual(verdict.score, 4.0, text)
+            self.assertNotEqual(verdict.suggested, "ignore", text)
+
+    def test_male_word_is_masked_but_not_queued(self):
+        """「男的」要被糊成 `**`，但自述不该被拉进复核队列。"""
+        cfg = load_config(REPO_ROOT)
+        entries, _ = load_for(cfg)
+        clf = Classifier(
+            entries, weights=cfg.weights, min_score_review=2.0, min_score_block=6.0
+        )
+        verdict = clf.classify(make_item("我是男的，所以懂"))
+        self.assertEqual(verdict.suggested, "ignore")
+        self.assertLess(verdict.score, 2.0)
+        from fuck_maggot.mask import mask_text
+
+        self.assertEqual(mask_text("我是男的，所以懂", entries), "我是**，所以懂")
+
     def test_new_words_are_hit(self):
         """这一批是用户点名要加的词，别在后续整理里被删掉。"""
         cfg = load_config(REPO_ROOT)

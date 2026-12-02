@@ -59,17 +59,18 @@ def build_block() -> str:
     entries, weights = source_entries()
     rows = []
     for entry in entries:
-        rows.append(
-            {
-                "i": entry.id,
-                "c": entry.category,
-                "t": entry.tier,
-                "k": entry.kind,
-                "p": entry.pattern,
-                "w": round(float(entry.weight), 2),
-                "l": label_of(entry) or "",
-            }
-        )
+        row = {
+            "i": entry.id,
+            "c": entry.category,
+            "t": entry.tier,
+            "k": entry.kind,
+            "p": entry.pattern,
+            "w": round(float(entry.weight), 2),
+            "l": label_of(entry) or "",
+        }
+        if getattr(entry, "mask", False):
+            row["m"] = 1  # 不论权重都打码
+        rows.append(row)
     lines = [START]
     lines.append("// 这段由 tools/gen_js_lexicon.py 自动生成，别手改；改词表后重跑它。")
     lines.append(f"// 共 {len(rows)} 条（来源：lexicon.toml 或内置默认）")

@@ -17,6 +17,11 @@ ENTRIES = make_entries(
      "kind": "word", "pattern": "tranny", "weight": 5.0},
     {"id": "c", "category": "threat", "tier": "harassment",
      "kind": "regex", "pattern": "去死", "weight": 4.0},
+    # mask=True：权重低于打码线也打码
+    {"id": "d", "category": "transphobia", "tier": "harassment",
+     "kind": "substring", "pattern": "男的", "weight": 1.5, "mask": True},
+    {"id": "e", "category": "transphobia", "tier": "harassment",
+     "kind": "regex", "pattern": "(?:男的)?变不成女人", "weight": 5.0},
 )
 
 
@@ -45,6 +50,17 @@ class MaskTests(unittest.TestCase):
 
     def test_regex_is_masked(self):
         self.assertEqual(mask_text("赶紧去死", ENTRIES), "赶紧去*")
+
+    def test_mask_flag_masks_regardless_of_weight(self):
+        """「男的」权重只有 1.5（低于打码线 2.0），但 mask 词条照样整词打掉。"""
+        self.assertEqual(mask_text("我是男的，所以懂", ENTRIES), "我是**，所以懂")
+        self.assertEqual(mask_text("男的都这样", ENTRIES), "**都这样")
+
+    def test_mask_flag_absorbs_longer_hits(self):
+        """硬打码的词落在更长的命中里时，整段都打掉（不留「男的」两个字）。"""
+        out = mask_text("男的变不成女人", ENTRIES)
+        self.assertNotIn("男", out)
+        self.assertIn("*", out)
 
     def test_loose_spacing_is_masked(self):
         for text in ("跨 畜 吧", "跨.畜", "跨*畜", "跨\u200b畜"):
