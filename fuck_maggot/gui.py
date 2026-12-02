@@ -356,6 +356,21 @@ def do_action(app: App, item_id: str, action: str, live: bool, confirm: bool = T
 
     cfg = app.cfg
     with Store(cfg.db_path) as store:
+        row = store.item(item_id)
+        platform = (row["platform"] if row is not None else "x") or "x"
+        author_id = (row["author_id"] if row is not None else "") or ""
+    # B 站条目走 B 站的拉黑接口。以前一律走推特那边，拿 B 站 uid 去 x.com 查人，
+    # 结果就是「拉黑失败：HTTP 404 User not found」。
+    if platform == "bilibili":
+        if action != "block":
+            return {"ok": False, "message": "B 站条目只支持拉黑 / 忽略 / 删除"}
+        res = bili.block_many(cfg, [author_id])
+        if res.get("ok"):
+            with Store(cfg.db_path) as store:
+                store.mark_actioned(author_id)
+        return {"ok": bool(res.get("ok")), "message": res.get("message", "")}
+
+    with Store(cfg.db_path) as store:
         executor = Executor(cfg, store, None)
         plan = executor.plan_items(action, [item_id])
         if not plan.rows:
@@ -374,6 +389,31 @@ def do_action(app: App, item_id: str, action: str, live: bool, confirm: bool = T
 def start_batch(app: App, action: str, ids: list[str], live: bool, confirm: bool = True) -> dict:
     if not ids:
         return {"ok": False, "message": "没勾选任何条目"}
+
+    # 拉黑要按平台分开：B 站条目用 B 站接口，推特的照旧走 X API。
+    # （混在一起的话，B 站 uid 会被拿去 x.com 查人 → 404 User not found）
+    bili_note = ""
+    if action == "block":
+        bili_ids: list[str] = []
+        x_ids: list[str] = []
+        with Store(app.cfg.db_path) as store:
+            for item_id in ids:
+                row = store.item(item_id)
+                platform = (row["platform"] if row is not None else "x") or "x"
+                (bili_ids if platform == "bilibili" else x_ids).append(item_id)
+        if bili_ids:
+            mids = []
+            with Store(app.cfg.db_path) as store:
+                for item_id in bili_ids:
+                    row = store.item(item_id)
+                    if row is not None and row["author_id"]:
+                        mids.append(str(row["author_id"]))
+            res = bili.block_many(app.cfg, mids)
+            bili_note = res.get("message", "")
+            ids = x_ids
+        if not ids:
+            return {"ok": True, "message": bili_note or "没有要拉黑的推特账号"}
+
     with app._lock:
         if app.job and app.job.running:
             return {"ok": False, "message": "上一批还在跑，等它结束"}
@@ -382,7 +422,7 @@ def start_batch(app: App, action: str, ids: list[str], live: bool, confirm: bool
     threading.Thread(
         target=_run_batch, args=(app, job, action, ids), daemon=True
     ).start()
-    return {"ok": True, "async": True, "message": f"开始拉黑 {len(ids)} 人"}
+    return {"ok": True, "async": True, "message": f"开始拉黑 {len(ids)} 人" + (f"；{bili_note}" if bili_note else "")}
 
 
 def _run_batch(app: App, job: Job, action: str, ids: list[str]) -> None:

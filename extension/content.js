@@ -144,7 +144,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.0.9';
+  const SCRIPT_VERSION = '2.1.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -895,6 +895,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     return {
       id: status.id,
       platform: PLATFORM,
+      // 哪一版扩展采的：软件会把整条存进 raw，排查「是不是没重载」时有据可查
+      script_version: SCRIPT_VERSION,
       kind: location.pathname.startsWith('/notifications') ? 'mention' : 'reply',
       author: { screen_name: handle, name: author.name, avatar: avatarOf(article) },
       text,

@@ -20,6 +20,7 @@ from pathlib import Path
 from .cookies import load_cookies, parse_cookie_text
 
 DEL_URL = "https://api.bilibili.com/x/v2/reply/del"
+RELATION_URL = "https://api.bilibili.com/x/relation/modify"
 VIEW_URL = "https://api.bilibili.com/x/web-interface/view"
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -136,6 +137,58 @@ def delete_one(item_id: str, url: str, jar: dict[str, str], aid_cache: dict[str,
         "message": ERRORS.get(code) or data.get("message") or f"失败（{code}）",
         "code": code,
     }
+
+
+def block_many(cfg, mids: list[str]) -> dict:
+    """批量拉黑（B 站的「加入黑名单」= 修改关系到 act=5）。
+
+    ★ 以前软件对 B 站条目也走推特那个拉黑接口，于是拿 B 站 uid 去 x.com 查人，
+      直接 404 User not found —— 这就是用户看到的那条报错。
+    """
+    jar = load_bili_cookies(cfg)
+    if not jar.get("SESSDATA"):
+        return {"ok": False, "message": "没找到 B 站 cookie：先在「设置 cookie → B站」里存", "results": []}
+    if not jar.get("bili_jct"):
+        return {"ok": False, "message": "B 站 cookie 里缺 bili_jct（拉黑要它做 csrf 校验）", "results": []}
+
+    results = []
+    for mid in mids:
+        mid = str(mid or "").strip()
+        if not mid.isdigit():
+            results.append({"id": mid, "ok": False, "message": "不是有效的 B 站 uid"})
+            continue
+        body = urllib.parse.urlencode(
+            {"fid": mid, "act": 5, "re_src": 11, "csrf": jar.get("bili_jct", "")}
+        ).encode()
+        try:
+            data = _request(RELATION_URL, jar, data=body)
+        except BiliError as exc:
+            results.append({"id": mid, "ok": False, "message": str(exc)})
+            continue
+        code = data.get("code")
+        if code == 0:
+            results.append({"id": mid, "ok": True, "message": "已拉黑"})
+        else:
+            results.append(
+                {
+                    "id": mid,
+                    "ok": False,
+                    "code": code,
+                    "message": ERRORS.get(code) or data.get("message") or f"失败（{code}）",
+                }
+            )
+    ok = sum(1 for r in results if r["ok"])
+    failed = [r for r in results if not r["ok"]]
+    if not results:
+        message = "没有要拉黑的"
+    elif not failed:
+        message = f"已拉黑 {ok} 个"
+    elif ok:
+        message = f"拉黑 {ok} 个，{len(failed)} 个失败：{failed[0]['message']}"
+    else:
+        message = f"全部失败：{failed[0]['message']}"
+    return {"ok": bool(ok), "ok_count": ok, "failed": len(failed),
+            "message": message, "results": results}
 
 
 def delete_many(cfg, items: list[tuple[str, str]]) -> dict:
