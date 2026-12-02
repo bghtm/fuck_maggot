@@ -455,15 +455,11 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 20
 
-    # 油猴脚本在 x.com 页面上跑，从它往 127.0.0.1 发 POST 是跨域请求，
-    # 只放行 X 自己的源。别的网站拿不到这个 Origin，伪造不了。
-    ALLOWED_ORIGINS = (
-        "https://x.com",
-        "https://www.x.com",
-        "https://mobile.x.com",
-        "https://twitter.com",
-        "https://mobile.twitter.com",
-    )
+    # 扩展在 x.com / bilibili.com 页面上跑，从它往 127.0.0.1 发请求是跨域，
+    # 服务端必须按 Origin 放行。这张表来自 platforms.py ——
+    # 以前这里只写了 X 的 5 个源，加了 B 站却忘了加，表现就是
+    # 「B 站页面里胶囊有、但一条都送不进软件」（浏览器的 CORS 直接拦掉）。
+    ALLOWED_ORIGINS = platforms.allowed_origins()
 
     @property
     def app(self) -> App:

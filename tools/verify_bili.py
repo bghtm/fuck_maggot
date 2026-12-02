@@ -54,15 +54,18 @@ PROBE = r"""
     }
     return out;
   }
-  var cards = deep(document.body, 'bili-comment-renderer', 0);
+  // 卡片 = 顶层评论 + 楼中楼（两者是不同标签，漏一个就漏一半）
+  var cards = deep(document.body, 'bili-comment-renderer, bili-comment-reply-renderer', 0);
   var rows = cards.map(function(card){
     var root = card.shadowRoot || card;
     var rich = deep(root, 'bili-rich-text', 0)[0];
-    var body = (rich && rich.shadowRoot && deep(rich.shadowRoot, '#contents', 0)[0]) || rich || null;
+    var inner = rich && rich.shadowRoot && deep(rich.shadowRoot, '#contents', 0)[0];
+    var body = inner || rich || null;
     var badge = deep(root, '.maggot-badge', 0)[0] || null;
     var name = deep(root, '#user-name', 0)[0];
     var maskRow = deep(root, '.maggot-mask-row', 0)[0] || null;
     return {
+      kind: card.tagName.toLowerCase(),
       id: card.getAttribute('data-id') || '',
       name: name ? raw(name, 0).trim() : '',
       text: body ? raw(body, 0).replace(/\s+/g, ' ').trim() : '',
@@ -136,7 +139,12 @@ def main() -> int:
     if not info.get("panel"):
         fails.append("面板没挂上（content.js 没跑起来？）")
     if not rows:
-        fails.append("一条 bili-comment-renderer 都没找到")
+        fails.append("一条评论卡片都没找到")
+    # 顶层评论和楼中楼必须都在 —— 楼中楼是另一个标签，最容易漏
+    if rows and not any(r.get("kind") == "bili-comment-renderer" for r in rows):
+        fails.append("没找到顶层评论（bili-comment-renderer）")
+    if rows and not any(r.get("kind") == "bili-comment-reply-renderer" for r in rows):
+        fails.append("没找到楼中楼（bili-comment-reply-renderer）")
     for r in rows:
         tag = f"{r.get('name') or '(无名)'}/{r.get('id') or '(无id)'}"
         if not r.get("text"):
@@ -146,7 +154,8 @@ def main() -> int:
 
     print(f"卡片 {len(rows)} 条，失败 {len(fails)} 项")
     for r in rows:
-        print(f"  · {r.get('name') or '(无名)':8s} 正文 {len(r.get('text') or '')} 字"
+        kind = "楼中楼" if r.get("kind") == "bili-comment-reply-renderer" else "顶层"
+        print(f"  · [{kind}] {r.get('name') or '(无名)'} 正文 {len(r.get('text') or '')} 字"
               f" | 胶囊：{r.get('badge') or '—'} | 脱敏：{'是' if r.get('masked') else '否'}")
         print(f"    正文：{(r.get('text') or '')[:60]}")
     for f in fails:

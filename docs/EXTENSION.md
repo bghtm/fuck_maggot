@@ -61,23 +61,48 @@ extension/
 
 ## B站评论区
 
-B站评论区是 **Web Components + Shadow DOM**（`<bili-comments>` → `bili-comment-renderer`），
-普通的 `document.querySelectorAll` 穿不进去，所以扩展里有一个 `deepQueryAll()`
-会递归进每个 `shadowRoot`。
+B站评论区是 **Web Components + Shadow DOM**：
 
-| 要什么 | 选择器（含老版 UI 兜底） |
+```
+#commentapp > bili-comments(shadow) > #feed
+  > bili-comment-thread-renderer(shadow)
+    > bili-comment-renderer(shadow)              ← 顶层评论
+        > #content > bili-rich-text(shadow) > #contents > p > span
+    > div > bili-comment-replies-renderer(shadow) ← 楼中楼容器
+        > div > bili-comment-reply-renderer(shadow)   ← 楼中楼单条（★ 另一个标签）
+            > div > div[1] > bili-rich-text(shadow) > p > span
+```
+
+普通的 `document.querySelectorAll`、甚至 `textContent` / `innerText` 都穿不进去
+（实测 Edge：外层 `#content` 的 `textContent` 和 `innerText` 都是空字符串），
+所以扩展里自带 `deepQueryAll()`（递归进每个 `shadowRoot`）和
+`rawText()`（按节点递归取文字，同时走 light DOM 和 shadow DOM）。
+
+| 要什么 | 怎么找 |
 |---|---|
-| 一条评论 | `bili-comment-renderer` / `.reply-item` / `.sub-reply-item` |
-| 正文 | `#content` / `.reply-content` / `.comment-content` |
+| 顶层评论 | `bili-comment-renderer`（老版 UI：`.reply-item`） |
+| **楼中楼** | `bili-comment-reply-renderer`（老版 UI：`.sub-reply-item`）—— 只收前一个的话楼中楼一条都进不来 |
+| 正文 | `bili-rich-text` 的 `shadowRoot` 里（`#contents` 或 `p`），外面那层只当锚点 |
 | 昵称 | `#user-name` / `.user-name` / `.sub-user-name` |
 | 头像 | `#user-avatar img` / `img`（`//` 开头自动补 https） |
 | 时间 | `#pubdate` / `.pb-time` / `time` |
-| 评论 id | `data-id` / `#reply<数字>`（拿不到就用正文哈希） |
+| 评论 id | `data-id` / `data-rpid` / `#reply<数字>`（拿不到就用正文哈希） |
+
+胶囊挂在正文块（`#content`，楼中楼退到「包住 `bili-rich-text` 的那个元素」）
+**前面**；「显示原文」挂在它后面。注意这些元素常常是 `shadowRoot` 的**直接子节点**，
+那时 `parentElement` 是 `null`，所以插入用的是 `parentNode`。
 
 链接是「视频页 + `#reply<id>`」，点开会直接定位到那条评论。
 
+**楼中楼默认是折叠的**（「共 N 条回复」），点开之后才会渲染出
+`bili-comment-reply-renderer`，扩展会跟着画胶囊。
+
 **登录态**：B站的 cookie 是 `SESSDATA`（+ `bili_jct` 用于写操作）。
 软件里设置弹窗切到「B站」标签页粘进去，存到 `secrets/cookies_bilibili.json`。
+
+**跨域**：扩展从 `bilibili.com` 往 `127.0.0.1` 发请求，服务端要按 `Origin` 放行。
+白名单位于 `fuck_maggot/platforms.py` 每个平台的 `origins` ——
+少写一个源，那个平台上就会「胶囊有、但一条都送不进软件」（浏览器的 CORS 直接拦掉）。
 
 ## 词表和软件怎么保持一致
 

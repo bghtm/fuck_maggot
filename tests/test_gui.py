@@ -330,6 +330,64 @@ class GuiTests(unittest.TestCase):
         )
         self.assertTrue(res["ok"], res)
 
+    def test_ingest_from_bilibili_origin(self):
+        """B 站页面是独立的源，服务端按 Origin 放行时漏了它 = 那个平台连不上软件。"""
+        res = self._ingest(
+            {
+                "items": [
+                    {
+                        "id": "bil1",
+                        "platform": "bilibili",
+                        "text": "谢谢分享",
+                        "screen_name": "1900002",
+                    }
+                ]
+            },
+            {"Origin": "https://www.bilibili.com"},
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["added"], 1, res)
+        with Store(self.cfg.db_path) as store:
+            # 非 X 平台的主键带平台前缀（B 站 rpid 和推文 id 都是数字，会撞）
+            self.assertIsNotNone(store.item("bilibili:bil1"))
+
+    def test_cors_allows_bilibili_origin(self):
+        """预检和响应都要带 Access-Control-Allow-Origin，否则浏览器直接拦掉。"""
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/ping",
+            headers={"Origin": "https://www.bilibili.com", "X-Maggot-Token": "maggot-local"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(
+                resp.headers.get("Access-Control-Allow-Origin"), "https://www.bilibili.com"
+            )
+        pre = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/ingest",
+            method="OPTIONS",
+            headers={
+                "Origin": "https://www.bilibili.com",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type, x-maggot-token",
+            },
+        )
+        with urllib.request.urlopen(pre, timeout=5) as resp:
+            self.assertEqual(resp.status, 204)
+            self.assertEqual(
+                resp.headers.get("Access-Control-Allow-Origin"), "https://www.bilibili.com"
+            )
+
+    def test_cors_rejects_unknown_origin(self):
+        # 注意用不带 token 的 URL：带上界面 token 就等于「本机脚本」，那当然放行
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/ingest",
+            data=json.dumps({"items": [{"id": "evil1", "text": "x", "screen_name": "e"}]}).encode(),
+            headers={"content-type": "application/json", "Origin": "https://evil.example"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+
     def test_ingest_sets_me(self):
         try:
             res = self._ingest(

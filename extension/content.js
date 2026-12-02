@@ -136,7 +136,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.0.2';
+  const SCRIPT_VERSION = '2.0.3';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -211,7 +211,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       method: opts.method || 'GET',
       headers: { 'content-type': 'application/json', 'x-maggot-token': token },
       body: opts.data,
-      signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
+      signal: AbortSignal.timeout ? AbortSignal.timeout(opts.timeoutMs || 4000) : undefined,
     }).then(async (res) => ({ status: res.status, data: await res.json().catch(() => ({})) }));
   }
 
@@ -223,22 +223,33 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // 往后找。这里也按这个顺序探，探到谁就用谁，探到后记下来。
   const PORT_CANDIDATES = [8765, 8766, 8767, 18080, 18888, 28888, 38777, 39321];
   let portVerified = false;
+  // 端口 -> 上次失败的时间。冷却期内不再去试（见 discover）
+  const portFailedAt = new Map();
+  const PORT_COOLDOWN = 15000;
 
   async function discover() {
     const order = [port].concat(PORT_CANDIDATES.filter((p) => p !== port));
     for (const p of order) {
+      // 刚试过失败、又还在冷却期的端口直接跳过 ——
+      // 8765 在有些机器上被输入法占着，TCP 能连上但永远不回包，
+      // 每个端口都等满超时的话，面板会卡在「探测端口」好几秒。
+      const failedAt = portFailedAt.get(p) || 0;
+      if (failedAt && Date.now() - failedAt < PORT_COOLDOWN) continue;
       try {
-        const res = await bridgeOn(p, '/api/ping', {});
+        const res = await bridgeOn(p, '/api/ping', { timeoutMs: 1500 });
         if (res.status === 200 && res.data && res.data.name === 'fuck-maggot') {
           if (p !== port) {
             port = p;
             cfgSet('port', p);
           }
+          portFailedAt.delete(p);
           portVerified = true;
           authOk = res.data.auth !== false;
           return true;
         }
+        portFailedAt.set(p, Date.now());
       } catch (e) {
+        portFailedAt.set(p, Date.now());
         /* 这个端口没人在，试下一个 */
       }
     }
@@ -357,8 +368,13 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   const BILI_AVATAR = "#user-avatar img, .sub-user-avatar img, img[class*=avatar], img";
 
   function biliCards() {
-    // 新 UI：bili-comments > shadow > bili-comment-thread-renderer > shadow > bili-comment-renderer
-    const modern = deepQueryAll(document.body, "bili-comment-renderer");
+    // 新 UI 有三层自定义元素，**楼中楼用的是另一个标签**：
+    //   bili-comments > shadow > bili-comment-thread-renderer > shadow
+    //     > bili-comment-renderer            ← 顶层评论
+    //     > div > bili-comment-replies-renderer > div > div
+    //         > bili-comment-reply-renderer  ← 楼中楼回复
+    // 只收 bili-comment-renderer 的话，楼中楼一条都进不来（用户反馈的正是这个）。
+    const modern = deepQueryAll(document.body, "bili-comment-renderer, bili-comment-reply-renderer");
     if (modern.length) return modern;
     // 老 UI：.reply-item / .sub-reply-item
     return Array.from(document.querySelectorAll(".reply-item, .sub-reply-item"));
@@ -381,7 +397,15 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   function biliContentView(card) {
     if (!card) return null;
     const root = card.shadowRoot || card;
-    return deepQuery(root, BILI_CONTENT);
+    const direct = deepQuery(root, BILI_CONTENT);
+    if (direct) return direct;
+    // 楼中楼（bili-comment-reply-renderer）的模板里，正文外层不一定叫 #content：
+    // 结构是  div > div[1] > bili-rich-text > shadow > p > span 。
+    // 那就退一步，用「包住 bili-rich-text 的那个元素」当锚点 —— 位置一样，
+    // 胶囊照样插在正文正上方，不会跑到句子中间去。
+    const rich = deepQuery(root, "bili-rich-text");
+    if (rich && rich.parentElement) return rich.parentElement;
+    return null;
   }
 
   function biliText(card) {
@@ -1013,6 +1037,10 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
           walk(child);
         }
       }
+      // ★ 影子里面的文字既不在 childNodes 里，也不在 textContent 里。
+      // B 站楼中楼的正文就挂在 bili-rich-text 的 shadowRoot 下（p > span），
+      // 不钻进去的话胶囊画得出来、脱敏一个字都改不到。
+      if (node.shadowRoot) walk(node.shadowRoot);
     })(textEl);
 
     const changed = [];

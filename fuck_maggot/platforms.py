@@ -18,6 +18,15 @@ PLATFORMS: dict[str, dict] = {
         "color": "#7fb2ff",
         "bg": "rgba(59,130,246,.16)",
         "home": "https://x.com/{screen_name}",
+        # 浏览器扩展在这些源上跑，往 127.0.0.1 发请求是跨域，
+        # 服务端必须按 Origin 放行 —— 少一个源，那个平台上就「连不上软件」。
+        "origins": (
+            "https://x.com",
+            "https://www.x.com",
+            "https://mobile.x.com",
+            "https://twitter.com",
+            "https://mobile.twitter.com",
+        ),
     },
     "bilibili": {
         "label": "B站",
@@ -25,11 +34,28 @@ PLATFORMS: dict[str, dict] = {
         "color": "#ff9ec4",
         "bg": "rgba(251,114,153,.16)",
         "home": "https://space.bilibili.com/{author_id}",
+        "origins": (
+            "https://www.bilibili.com",
+            "https://bilibili.com",
+            "https://m.bilibili.com",
+            "https://space.bilibili.com",
+            "https://t.bilibili.com",
+        ),
     },
 }
 
 DEFAULT_PLATFORM = "x"
 KNOWN = tuple(PLATFORMS)
+
+
+def allowed_origins() -> tuple[str, ...]:
+    """所有平台允许的 Origin（服务端 CORS / 来源判定都用这一份）。"""
+    out: list[str] = []
+    for meta in PLATFORMS.values():
+        for origin in meta.get("origins", ()):
+            if origin not in out:
+                out.append(origin)
+    return tuple(out)
 
 
 def normalize(value: str | None) -> str:

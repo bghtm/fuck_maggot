@@ -25,6 +25,12 @@ ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
 JS = (ROOT / "extension" / "content.js").read_text(encoding="utf-8")
 
 TRAP = """
+// ★ 别把测试抓到的评论真的写进用户的库：先关掉「自动同步」再让 content.js 读配置
+try {
+  localStorage.setItem('fuck_maggot_capture_v3_cfg', JSON.stringify({
+    port: 8765, token: 'maggot-local', auto: false, pos: null, min: false
+  }));
+} catch (e) {}
 window.__warns = []; window.__errs = [];
 window.addEventListener('error', function(e){ window.__errs.push(String(e.message||e)); });
 var _w = console.warn;
@@ -55,14 +61,17 @@ PROBE = r"""
     }
     return out;
   }
-  var cards = deep(document.body, 'bili-comment-renderer', 0);
+  // 卡片 = 顶层评论 + 楼中楼（两者是不同标签，漏一个就漏一半）
+  var cards = deep(document.body, 'bili-comment-renderer, bili-comment-reply-renderer', 0);
   var rows = cards.map(function(card){
     var root = card.shadowRoot || card;
     var rich = deep(root, 'bili-rich-text', 0)[0];
-    var body = (rich && rich.shadowRoot && deep(rich.shadowRoot, '#contents', 0)[0]) || rich || null;
+    var inner = rich && rich.shadowRoot && deep(rich.shadowRoot, '#contents', 0)[0];
+    var body = inner || rich || null;
     var badge = deep(root, '.maggot-badge', 0)[0] || null;
     var mask = deep(root, '.maggot-mask-row', 0)[0] || null;
     return {
+      kind: card.tagName.toLowerCase(),
       id: card.getAttribute('data-id') || '',
       text: body ? raw(body, 0).replace(/\s+/g, ' ').trim() : '',
       badge: badge ? (badge.textContent || '').replace(/\s+/g, ' ').trim() : '',
@@ -73,9 +82,40 @@ PROBE = r"""
     url: location.href,
     cards: cards.length,
     rows: rows,
+    threads: deep(document.body, 'bili-comment-thread-renderer', 0).length,
     diag: (window.__warns || []).filter(function(s){ return s.indexOf('B站诊断') >= 0; }).slice(-1)[0] || '',
     version: ((document.getElementById('fuck-maggot-panel') || {}).textContent || '').slice(0, 30)
   });
+})()
+"""
+
+# 楼中楼默认是折叠的（「共 N 条回复」），要点开才会渲染出
+# bili-comment-reply-renderer。这里把能点到的「共 N 条回复」都点一遍。
+EXPAND = r"""
+(function(){
+  function deep(root, sel, depth){
+    if (!root || (depth||0) > 10) return [];
+    var out = [];
+    try { out.push.apply(out, root.querySelectorAll(sel)); } catch(e){}
+    var kids = root.querySelectorAll('*');
+    for (var i = 0; i < kids.length; i++){
+      if (kids[i].shadowRoot) out.push.apply(out, deep(kids[i].shadowRoot, sel, (depth||0)+1));
+    }
+    return out;
+  }
+  var hit = 0;
+  var nodes = deep(document.body, 'div, span, button, a', 0);
+  for (var i = 0; i < nodes.length; i++){
+    var el = nodes[i];
+    if (el.tagName === 'A' && el.getAttribute('href')) continue;
+    var t = (el.textContent || '').replace(/\s+/g, '').trim();
+    if (!/^(共)?\d*条回复$|^点击查看|^展开/.test(t)) continue;
+    if (t.length > 12) continue;
+    if (el.dataset.maggotClicked) continue;
+    el.dataset.maggotClicked = '1';
+    try { el.click(); hit++; } catch(e){}
+  }
+  return hit;
 })()
 """
 
@@ -97,23 +137,43 @@ def main() -> int:
             rows = info.get("rows") or []
             if rows and all(r.get("badge") for r in rows):
                 break
+        # 楼中楼默认折叠，点开「共 N 条回复」再验一遍
+        for _ in range(6):
+            try:
+                hit = pg.eval(EXPAND)
+            except Exception:  # noqa: BLE001
+                hit = 0
+            time.sleep(1.5)
+            pg.eval("window.scrollBy(0, 400)")
+            info = json.loads(pg.eval(PROBE) or "{}")
+            rows = info.get("rows") or []
+            if any(r.get("kind") == "bili-comment-reply-renderer" for r in rows):
+                time.sleep(2.5)  # 等它把胶囊补上
+                info = json.loads(pg.eval(PROBE) or "{}")
+                break
 
     rows = info.get("rows") or []
     fails = []
     if not rows:
         fails.append("页面上没找到任何评论（可能是懒加载没触发，或被风控挡了）")
     for r in rows:
+        what = f"{r.get('kind')}/{r.get('id') or '(无id)'}"
         if not r.get("text"):
-            fails.append(f"{r.get('id') or '(无id)'}：没取到正文")
+            fails.append(f"{what}：没取到正文")
         if not r.get("badge"):
-            fails.append(f"{r.get('id') or '(无id)'}：没有胶囊")
+            fails.append(f"{what}：没有胶囊")
 
+    top = [r for r in rows if r.get("kind") == "bili-comment-renderer"]
+    sub = [r for r in rows if r.get("kind") == "bili-comment-reply-renderer"]
     print(f"真机 {info.get('url', '')}")
     print(f"面板：{info.get('version', '')}")
-    print(f"评论 {len(rows)} 条，失败 {len(fails)} 项")
+    print(f"评论 {len(rows)} 条（顶层 {len(top)} / 楼中楼 {len(sub)}），失败 {len(fails)} 项")
     for r in rows:
-        print(f"  · {(r.get('text') or '')[:40]}")
+        kind = "楼中楼" if r.get("kind") == "bili-comment-reply-renderer" else "顶层"
+        print(f"  · [{kind}] {(r.get('text') or '')[:40]}")
         print(f"    胶囊：{r.get('badge') or '—'} | 脱敏：{'是' if r.get('masked') else '否'}")
+    if not sub:
+        print("[!] 这次没展开出楼中楼（可能是没有楼中楼，或按钮文案变了）")
     if info.get("diag"):
         print(f"诊断：{info['diag']}")
     for f in fails:
