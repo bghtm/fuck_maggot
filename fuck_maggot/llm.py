@@ -122,6 +122,36 @@ def list_models(cfg, base_url: str = "", api_key: str = "") -> list[str]:
 
 def chat(cfg, messages: list[dict], *, temperature: float | None = None,
          max_tokens: int | None = None) -> str:
+    """发一次 chat，返回正文。
+
+    ★ 推理模型（deepseek-flash / v4-pro 这些）会把 max_tokens 先花在
+    `reasoning_content` 上：额度不够时 finish_reason=length、content 是空的。
+    表现就是「点了攻击，模型什么都没返回」。所以这里遇到空正文就自动
+    加大额度重试，最多三次；还不行才报错说明原因。
+    """
+    budget = max_tokens or cfg.llm.max_tokens or 500
+    last_finish = ""
+    last_reasoning = ""
+    for attempt in range(3):
+        body, finish, reasoning = _chat_once(cfg, messages, temperature, budget)
+        if body.strip():
+            return body
+        last_finish, last_reasoning = finish, reasoning
+        if finish == "length" and attempt < 2:
+            budget = min(max(budget * 3, 900), 4096)
+            continue
+        break
+    if last_reasoning and not body.strip():
+        raise LlmError(
+            "模型把额度全用在「思考」上了，正文是空的"
+            f"（finish={last_finish or '?'}，思考 {len(last_reasoning)} 字）。"
+            "换个非推理模型，或在设置里把 max_tokens 调大"
+        )
+    raise LlmError(f"模型没返回正文（finish={last_finish or '?'}），换个模型或用「测试连接」看看")
+
+
+def _chat_once(cfg, messages: list[dict], temperature, budget: int) -> tuple[str, str, str]:
+    """返回 (正文, finish_reason, 思考内容)。"""
     llm = cfg.llm
     if not llm.ready:
         raise LlmError("大模型没配置好：设置里打开开关，填接口地址 / API Key / 模型名")
@@ -129,7 +159,7 @@ def chat(cfg, messages: list[dict], *, temperature: float | None = None,
         "model": llm.model,
         "messages": messages,
         "temperature": llm.temperature if temperature is None else temperature,
-        "max_tokens": llm.max_tokens if max_tokens is None else max_tokens,
+        "max_tokens": budget,
         "stream": False,
     }
     req = urllib.request.Request(
@@ -199,9 +229,15 @@ def chat(cfg, messages: list[dict], *, temperature: float | None = None,
         msg = err.get("message") if isinstance(err, dict) else str(err)
         raise LlmError(f"接口报错：{msg}")
     try:
-        return str(data["choices"][0]["message"]["content"] or "")
+        choice = data["choices"][0]
+        message = choice.get("message") or {}
     except (KeyError, IndexError, TypeError) as exc:
         raise LlmError(f"返回格式看不懂：{json.dumps(data, ensure_ascii=False)[:200]}") from exc
+    return (
+        str(message.get("content") or ""),
+        str(choice.get("finish_reason") or ""),
+        str(message.get("reasoning_content") or ""),
+    )
 
 
 def _parse_json(text: str) -> dict:

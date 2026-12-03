@@ -825,11 +825,12 @@ class Handler(BaseHTTPRequestHandler):
         results = []
         with Store(self.app.cfg.db_path) as store:
             for item_id in ids:
-                row = store.item(item_id)
-                if row is None:
+                # 已处理的条目在回收站里，store.item() 查不到 —— 用 item_text_any
+                text = store.item_text_any(item_id)
+                if text is None:
                     continue
                 try:
-                    got = llm_mod.classify(self.app.cfg, row["text"] or "")
+                    got = llm_mod.classify(self.app.cfg, text)
                 except llm_mod.LlmError as exc:
                     results.append({"id": item_id, "ok": False, "message": str(exc)})
                     continue
@@ -840,14 +841,14 @@ class Handler(BaseHTTPRequestHandler):
                 results.append({"id": item_id, "ok": True, **got})
         ok = sum(1 for r in results if r["ok"])
         if not results:
-            return {"ok": False, "message": "没有要判定的条目"}
+            return {"ok": False, "message": "没有要判定的条目（可能已经不在库里了）"}
         if ok == 0:
             return {"ok": False, "message": results[0].get("message") or "判定失败", "results": results}
         first = next((r for r in results if r["ok"]), {})
         labels = "/".join(first.get("labels") or []) or "无标签"
         return {
             "ok": True,
-            "message": f"AI 判定：{first.get('score', 0):.1f} 分 · {labels}（只看结果，没动条目）",
+            "message": f"AI 判定：{first.get('score', 0):.1f} 分 · {labels}",
             "results": results,
         }
 
@@ -1832,6 +1833,7 @@ border-color:rgba(229,72,77,.35);color:#ff9ea1}
 .lbl-chou{color:#ff9ea1;border-color:rgba(229,72,77,.5);background:rgba(229,72,77,.1)}
 .lbl-llm{color:#c9a6ff;border-color:rgba(160,110,240,.55);background:rgba(160,110,240,.12);
 font-weight:600}
+.llmnote{color:#c9a6ff;margin-top:-2px}
 .lexgroup{margin:14px 0 6px;color:var(--dim);font-size:12px}
 .lexchips{display:flex;gap:6px;flex-wrap:wrap}
 select{background:#1c222b;border:1px solid var(--line);color:var(--ink);
@@ -2237,6 +2239,9 @@ function cardHtml(it){
       </div>
       <p class="text">${esc(it.text)}</p>
       ${tagsHtml(it)}
+      ${(it.llm_score || (it.llm_labels||[]).length || it.llm_reason)
+        ? `<p class="evid llmnote">AI 判定：${Number(it.llm_score||0).toFixed(1)} 分${(it.llm_labels||[]).length ? " · " + esc(it.llm_labels.join("/")) : ""}${it.llm_reason ? " —— " + esc(it.llm_reason) : ""}${it.llm_at ? ` <span style="opacity:.5">（${esc(it.llm_at)}）</span>` : ""}</p>`
+        : ''}
       <p class="evid">${esc(it.evidence)}</p>
       <p class="url" title="双击打开">${esc(url || "（无链接）")}</p>
       <div class="acts">

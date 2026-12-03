@@ -427,6 +427,29 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(res["models"], ["deepseek-chat", "deepseek-reasoner"])
         self.assertIn("2 个模型", res["message"])
 
+    def test_llm_classify_works_on_archived_items(self):
+        """已处理（回收站里）的条目也能 AI 判定 —— 之前报「没有要判定的条目」。"""
+        from unittest import mock
+
+        with Store(self.cfg.db_path) as store:
+            self.assertTrue(store.delete_item("t1"))  # 收进回收站
+        self._enable_llm()
+        try:
+            fake = {"labels": ["仇恨"], "score": 8.0, "reason": "辱骂"}
+            with mock.patch("fuck_maggot.gui.llm_mod.classify", return_value=fake):
+                res = self.post("/api/llm_classify", {"ids": ["t1"]})
+            self.assertTrue(res["ok"], res)
+            self.assertIn("AI 判定", res["message"])
+            self.assertNotIn("只看结果", res["message"])
+            handled = self.get("/api/items?only=handled")
+            row = next(i for i in handled["items"] if i["id"] == "t1")
+            self.assertEqual(row["llm_score"], 8.0)
+            self.assertEqual(row["llm_reason"], "辱骂")
+        finally:
+            self._restore_llm()
+            with Store(self.cfg.db_path) as store:
+                store.restore_item("t1")
+
     def test_llm_deepseek_domain_gets_v1(self):
         """只填到域名时自动补 /v1，少一个坑。"""
         res = self.post(

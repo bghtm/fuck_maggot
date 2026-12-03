@@ -545,26 +545,61 @@ class Store:
     def _columns(self) -> list[str]:
         return [row[1] for row in self.conn.execute("PRAGMA table_info(items)")]
 
+    def _archived_payload(self, item_id: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT payload FROM archive WHERE id = ?", (item_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            data = json.loads(row["payload"] or "{}")
+        except (json.JSONDecodeError, TypeError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def item_text_any(self, item_id: str) -> str | None:
+        """取正文：待处理里查表，已处理的查回收站。没有这条返回 None。"""
+        row = self.conn.execute("SELECT text FROM items WHERE id = ?", (item_id,)).fetchone()
+        if row is not None:
+            return row["text"] or ""
+        data = self._archived_payload(item_id)
+        if data is not None:
+            return str(data.get("text") or "")
+        return None
+
     def save_llm_verdict(
         self, item_id: str, score: float, labels: list[str], reason: str = ""
-    ) -> None:
+    ) -> str:
         """只存大模型给的分数/标签，**不动** score/suggested/status。
 
         用户要的是「先看看 AI 怎么说」，所以它不该把条目从待处理挪到
         待复核/建议拉黑，也不该覆盖规则引擎的判定。
+        已处理的条目（在回收站里）也支持 —— 写回它那份 payload。
+        返回 "item" / "archive" / ""（没这条）。
         """
-        self.conn.execute(
+        stamp = iso(now_utc())
+        payload_labels = ",".join(str(x) for x in (labels or []))
+        cur = self.conn.execute(
             "UPDATE items SET llm_score = ?, llm_labels = ?, llm_reason = ?, llm_at = ? "
             "WHERE id = ?",
-            (
-                float(score or 0),
-                ",".join(str(x) for x in (labels or [])),
-                str(reason or "")[:300],
-                iso(now_utc()),
-                item_id,
-            ),
+            (float(score or 0), payload_labels, str(reason or "")[:300], stamp, item_id),
+        )
+        if cur.rowcount:
+            self.conn.commit()
+            return "item"
+        data = self._archived_payload(item_id)
+        if data is None:
+            return ""
+        data["llm_score"] = float(score or 0)
+        data["llm_labels"] = payload_labels
+        data["llm_reason"] = str(reason or "")[:300]
+        data["llm_at"] = stamp
+        self.conn.execute(
+            "UPDATE archive SET payload = ? WHERE id = ?",
+            (json.dumps(data, ensure_ascii=False), item_id),
         )
         self.conn.commit()
+        return "archive"
 
     def delete_item(self, item_id: str, *, tombstone: bool = True) -> bool:
         """删一条：整行搬进 archive（可恢复），并记墓碑（采集器不会再送回来）。"""
