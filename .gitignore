@@ -49,3 +49,4 @@ _*.py
 
 # 用户自己加的词，不进仓库
 lexicon.custom.toml
+.tmp-*
