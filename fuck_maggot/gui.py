@@ -717,6 +717,8 @@ class Handler(BaseHTTPRequestHandler):
                             deleted += 1
                 return self._json({"ok": True, "message": f"已删除 {deleted} 条"})
             return self._json(self._wrap(lambda: start_batch(self.app, action, ids, live, confirm)))
+        if parsed.path == "/api/llm_test":
+            return self._json(self._wrap(lambda: self._llm_test()))
         if parsed.path == "/api/llm_config":
             return self._json(self._wrap(lambda: self._llm_save(payload)))
         if parsed.path == "/api/llm_classify":
@@ -756,6 +758,8 @@ class Handler(BaseHTTPRequestHandler):
             "enabled": bool(llm.enabled),
             "base_url": llm.base_url,
             "model": llm.model,
+            # 本机应用，key 回给界面直接显示（用户要求「打开设置能看到 key」）
+            "api_key": llm.api_key,
             "has_key": bool(llm.api_key),
             "key_hint": (llm.api_key[:4] + "…" + llm.api_key[-4:]) if len(llm.api_key) >= 10 else "",
             "auto_per_ingest": llm.auto_per_ingest,
@@ -770,16 +774,26 @@ class Handler(BaseHTTPRequestHandler):
         for key in ("enabled", "base_url", "model", "auto_per_ingest", "temperature"):
             if key in payload:
                 values[key] = payload[key]
-        # key 留空 = 不改（避免界面上看不到旧 key 就把它清掉）
-        if str(payload.get("api_key") or "").strip():
-            values["api_key"] = str(payload["api_key"]).strip()
+        # 空字符串 = 不改（界面上原来那次留空语义；要清空请用 clear_key）
+        raw_key = str(payload.get("api_key") or "").strip()
+        if raw_key:
+            values["api_key"] = raw_key
         if payload.get("clear_key"):
             values["api_key"] = ""
         if "base_url" in values:
-            values["base_url"] = str(values["base_url"]).strip().rstrip("/")
+            base = str(values["base_url"]).strip().rstrip("/")
+            # 常见手误：DeepSeek 只填到域名。官方两种都接受，但为了一致补上 /v1
+            if base and re.fullmatch(r"https?://[^/]+", base) and "api.deepseek.com" in base:
+                base = base + "/v1"
+            values["base_url"] = base
         llm_mod.save_config(self.app.cfg.root, values)
         self.app.cfg = load_config(self.app.cfg.root)
         return {"ok": True, "message": "大模型配置已保存", "llm": self._llm_payload()}
+
+    def _llm_test(self) -> dict:
+        if not self.app.cfg.llm.ready:
+            return {"ok": False, "message": "先打开开关、填好接口地址 / Key / 模型名再测"}
+        return llm_mod.test_connection(self.app.cfg)
 
     def _verdict_from_llm(self, item_id: str, text: str, got: dict) -> Verdict:
         cfg = self.app.cfg
@@ -1049,7 +1063,11 @@ class Handler(BaseHTTPRequestHandler):
         except XError as exc:
             return {"ok": False, "message": f"X 错误：{exc}"}
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "message": f"内部错误：{exc}"}
+            return {
+                "ok": False,
+                "message": f"内部错误（{type(exc).__name__}）：{exc}",
+                "trace": traceback.format_exc()[-800:],
+            }
 
     # —— 采集上报 ——
     # —— 给采集器就地打分（页面上直接显示分数/标签）——
@@ -1973,6 +1991,7 @@ font-size:11px;margin-left:4px}
     <p class="evid" style="margin:9px 0 2px">每次采集最多自动判几条（0 = 只手动）</p>
     <input id="llmAuto" class="setup-in line" type="number" min="0" max="200" value="20">
     <div class="qacts"><button id="llmSave" class="b-open">保存大模型配置</button>
+      <button id="llmTest">测试连接</button>
       <button id="llmClearKey">清除 Key</button></div>
     <p class="evid" id="llmMsg"></p>
     <p class="evid">key 存在本机 <code>secrets/llm.json</code>，不上传任何地方。
@@ -2762,12 +2781,17 @@ async function fillLlmForm(){
   el("llmBase").value = llmState.base_url || "";
   el("llmModel").value = llmState.model || "";
   el("llmAuto").value = llmState.auto_per_ingest == null ? 20 : llmState.auto_per_ingest;
-  el("llmKey").value = "";
+  el("llmKey").value = llmState.api_key || "";
   el("llmKey").placeholder = llmState.has_key
-    ? `已保存（${llmState.key_hint || "已设置"}），留空=不改`
+    ? "已保存（留空=不改）"
     : "sk-…（还没设置）";
   el("llmMsg").textContent = llmState.ready ? "已就绪" : "还没配置好";
 }
+el("llmTest").addEventListener("click", async ()=>{
+  el("llmMsg").textContent = "测试中…（真的发一次请求）";
+  const r = await api("/api/llm_test", {});
+  el("llmMsg").textContent = r.message || (r.ok ? "连接正常" : "失败");
+});
 el("llmSave").addEventListener("click", async ()=>{
   const body = {
     enabled: el("llmEnabled").checked,

@@ -403,11 +403,23 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(res["llm"]["enabled"])
         self.assertTrue(res["llm"]["has_key"])
         self.assertEqual(res["llm"]["model"], "demo-model")
+        # 打开设置能看到保存的 key（用户要求）
+        self.assertEqual(res["llm"]["api_key"], "sk-test-123456")
 
         after = self.get("/api/llm")
         self.assertEqual(after["llm"]["base_url"], "https://example.com/v1")
+        self.assertEqual(after["llm"]["api_key"], "sk-test-123456")
         self.assertTrue((self.cfg.root / "secrets" / "llm.json").exists())
         # 关掉并清 key，别影响后面别的用例
+        self.post("/api/llm_config", {"enabled": False, "clear_key": True})
+
+    def test_llm_deepseek_domain_gets_v1(self):
+        """只填到域名时自动补 /v1，少一个坑。"""
+        res = self.post(
+            "/api/llm_config",
+            {"base_url": "https://api.deepseek.com", "api_key": "sk-1", "model": "m"},
+        )
+        self.assertEqual(res["llm"]["base_url"], "https://api.deepseek.com/v1")
         self.post("/api/llm_config", {"enabled": False, "clear_key": True})
 
     def _enable_llm(self):

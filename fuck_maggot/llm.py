@@ -78,19 +78,45 @@ def chat(cfg, messages: list[dict], *, temperature: float | None = None,
     )
     try:
         with urllib.request.urlopen(req, timeout=llm.timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+            body = resp.read().decode("utf-8", "replace")
+            status = resp.status
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")[:300]
         hint = ""
         if exc.code in (401, 403):
             hint = "（API Key 不对或没权限）"
         elif exc.code == 404:
-            hint = "（接口地址不对，通常是 https://…/v1）"
+            hint = "（接口地址不对：通常要填到 /v1 为止，比如 https://api.deepseek.com/v1）"
+        elif exc.code == 405:
+            hint = "（接口地址不对：这不是 chat 接口，通常要填到 /v1 为止）"
         elif exc.code == 429:
             hint = "（限流或余额不足）"
-        raise LlmError(f"HTTP {exc.code}{hint} {body}") from exc
+        looks_html = "<html" in body[:120].lower() or "<!doctype" in body[:120].lower()
+        if looks_html and not hint:
+            hint = "（返回的是网页，不是接口：地址多半不对）"
+        snippet = "" if looks_html else body
+        raise LlmError(f"HTTP {exc.code}{hint} {snippet}".strip()) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
         raise LlmError(f"连不上大模型：{exc}") from exc
+
+    # ★ 不能直接 json.loads：地址填错时很多服务回的是 HTML 错误页/空 body，
+    #   json.loads 会抛 JSONDecodeError，界面上就变成「内部错误：Expecting value…」。
+    if not (body or "").strip():
+        raise LlmError(f"接口返回空内容（HTTP {status}）：检查接口地址是不是填到了 /v1")
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        head = re.sub(r"\s+", " ", body)[:160]
+        raise LlmError(
+            f"接口返回的不是 JSON（HTTP {status}）：{head} —— "
+            "多半是地址不对，填到 /v1 为止，例如 https://api.deepseek.com/v1"
+        ) from None
+    if not isinstance(data, dict):
+        raise LlmError(f"接口返回格式看不懂：{str(data)[:160]}")
+    if data.get("error"):
+        err = data["error"]
+        msg = err.get("message") if isinstance(err, dict) else str(err)
+        raise LlmError(f"接口报错：{msg}")
     try:
         return str(data["choices"][0]["message"]["content"] or "")
     except (KeyError, IndexError, TypeError) as exc:
@@ -166,6 +192,20 @@ def attack(cfg, text: str) -> str:
         temperature=0.9,
         max_tokens=200,
     ).strip()
+
+
+def test_connection(cfg) -> dict:
+    """点「测试连接」用：真的发一次最小的 chat 请求。"""
+    try:
+        reply = chat(
+            cfg,
+            [{"role": "user", "content": "只回复两个字：在线"}],
+            temperature=0,
+            max_tokens=16,
+        )
+    except LlmError as exc:
+        return {"ok": False, "message": str(exc)}
+    return {"ok": True, "message": f"连接正常，模型回复：{reply.strip()[:40]}"}
 
 
 # —— 配置读写（界面上填的存 secrets/llm.json）——
