@@ -1186,13 +1186,15 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     .maggot-badge .m-ai{border:1px solid rgba(160,110,240,.5);color:#c9a6ff;background:rgba(160,110,240,.10)}
     .maggot-badge .m-reply{border:1px solid rgba(59,130,246,.5);color:#93c0ff;background:rgba(59,130,246,.10)}
     .maggot-badge .m-airesult{background:rgba(160,110,240,.16);color:#d7c2ff;cursor:default}
-    /* 回复弹层 */
-    .m-composer{position:fixed;z-index:2147483000;right:18px;bottom:18px;width:380px;
+    /* 回复弹层：位置由 JS 算（靠近点击处、不压住评论），标题栏可拖动 */
+    .m-composer{position:fixed;z-index:2147483000;width:380px;max-width:calc(100vw - 16px);
       background:#161a20;color:#e6e8eb;border:1px solid #2b3340;border-radius:14px;
       box-shadow:0 16px 48px rgba(0,0,0,.55);padding:12px;
       font:13px/1.6 system-ui,"Segoe UI",sans-serif}
     .m-composer .m-c-head{display:flex;justify-content:space-between;align-items:center;
-      font-weight:700;margin-bottom:6px}
+      font-weight:700;margin-bottom:6px;cursor:move;user-select:none;
+      padding-bottom:4px;border-bottom:1px solid rgba(255,255,255,.06)}
+    .m-composer.dragging{opacity:.94;box-shadow:0 24px 64px rgba(0,0,0,.7)}
     .m-composer .m-c-x{cursor:pointer;color:#8b95a3;padding:0 4px;font-size:16px}
     .m-composer .m-c-quote{color:#8b95a3;font-size:12px;margin-bottom:8px;
       white-space:pre-wrap;word-break:break-word}
@@ -1546,7 +1548,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       rp.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        openComposer(unit);
+        openComposer(unit, rp);
       });
       badge.appendChild(rp);
     }
@@ -1611,7 +1613,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     composerEl = null;
   }
 
-  function openComposer(unit) {
+  function openComposer(unit, anchor) {
     closeComposer();
     const isBili = PLATFORM === "bilibili";
     const text = textOf(unit).trim();
@@ -1619,12 +1621,17 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     wrap.className = "m-composer";
     const head = document.createElement("div");
     head.className = "m-c-head";
-    head.textContent = isBili ? "回复这条评论" : "回复这条推文";
+    const headText = document.createElement("span");
+    headText.textContent = isBili ? "回复这条评论" : "回复这条推文";
     const closeBtn = document.createElement("span");
     closeBtn.className = "m-c-x";
     closeBtn.textContent = "×";
-    closeBtn.addEventListener("click", closeComposer);
-    head.appendChild(closeBtn);
+    closeBtn.title = "关闭";
+    closeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeComposer();
+    });
+    head.append(headText, closeBtn);
 
     const quote = document.createElement("div");
     quote.className = "m-c-quote";
@@ -1695,15 +1702,107 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       }
       msg.textContent = "发送中…";
       const res = await pageBiliReply(d.rpid, d.oid, content);
-      msg.textContent = (res && res.message) || (res && res.ok ? "已发送" : "失败");
-      if (res && res.ok) setTimeout(closeComposer, 900);
+      if (res && res.ok) {
+        msg.textContent = res.message || "已发送";
+        setNotice("回复已发出");
+        setTimeout(closeComposer, 900);
+        return;
+      }
+      // 发不出去（风控 / 权限 / 频率）：复制 + 自动点开回复框并填字，剩下你点发送
+      msg.textContent = ((res && res.message) || "发送失败") + "，改用复制粘贴…";
+      const fb = await biliFallbackCompose(unit, content);
+      msg.textContent = fb.message;
+      return;
     });
 
     row.append(atk, send, msg);
     wrap.append(head, quote, area, row);
     document.body.appendChild(wrap);
     composerEl = wrap;
+    placeComposer(wrap, anchor, unit);
+    makeDraggable(wrap, head);
     setTimeout(() => area.focus(), 60);
+  }
+
+  // 放在点击处旁边，但不压住那条评论：右 → 左 → 下方 → 上方，逐个试
+  function placeComposer(wrap, anchor, unit) {
+    const margin = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const w = wrap.offsetWidth || 380;
+    const h = wrap.offsetHeight || 220;
+    const unitRect = unit && unit.getBoundingClientRect ? unit.getBoundingClientRect() : null;
+    const aRect =
+      anchor && anchor.getBoundingClientRect
+        ? anchor.getBoundingClientRect()
+        : unitRect || { left: vw / 2, top: vh / 2, right: vw / 2, bottom: vh / 2 };
+
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const candidates = [
+      { left: aRect.right + margin, top: aRect.top },
+      { left: aRect.left - w - margin, top: aRect.top },
+      { left: aRect.left, top: (unitRect ? unitRect.bottom : aRect.bottom) + margin },
+      { left: aRect.left, top: (unitRect ? unitRect.top : aRect.top) - h - margin },
+    ];
+    const overlapsUnit = (left, top) =>
+      !!unitRect &&
+      left < unitRect.right &&
+      left + w > unitRect.left &&
+      top < unitRect.bottom &&
+      top + h > unitRect.top;
+
+    let best = null;
+    for (const c of candidates) {
+      const left = clamp(c.left, margin, Math.max(margin, vw - w - margin));
+      const top = clamp(c.top, margin, Math.max(margin, vh - h - margin));
+      if (!overlapsUnit(left, top)) {
+        best = { left, top };
+        break;
+      }
+      if (!best) best = { left, top };
+    }
+    wrap.style.left = `${Math.round(best.left)}px`;
+    wrap.style.top = `${Math.round(best.top)}px`;
+  }
+
+  function makeDraggable(wrap, handle) {
+    let startX = 0;
+    let startY = 0;
+    let originLeft = 0;
+    let originTop = 0;
+    let dragging = false;
+
+    const onMove = (e) => {
+      if (!dragging) return;
+      const w = wrap.offsetWidth;
+      const h = wrap.offsetHeight;
+      const left = Math.max(0, Math.min(window.innerWidth - w, originLeft + e.clientX - startX));
+      const top = Math.max(0, Math.min(window.innerHeight - h, originTop + e.clientY - startY));
+      wrap.style.left = `${Math.round(left)}px`;
+      wrap.style.top = `${Math.round(top)}px`;
+      e.preventDefault();
+    };
+    const onUp = () => {
+      dragging = false;
+      wrap.classList.remove("dragging");
+      document.removeEventListener("mousemove", onMove, true);
+      document.removeEventListener("mouseup", onUp, true);
+    };
+
+    handle.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      if (e.target && e.target.classList && e.target.classList.contains("m-c-x")) return;
+      const rect = wrap.getBoundingClientRect();
+      startX = e.clientX;
+      startY = e.clientY;
+      originLeft = rect.left;
+      originTop = rect.top;
+      dragging = true;
+      wrap.classList.add("dragging");
+      document.addEventListener("mousemove", onMove, true);
+      document.addEventListener("mouseup", onUp, true);
+      e.preventDefault();
+    });
   }
 
   // —— 推特「直接发送」：点开回复框 → 填字 → 点发送 ——
@@ -1767,6 +1866,101 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     if (!sent) return { ok: false, message: "找不到可点的发送按钮（可能被限流）" };
     await sleep(800);
     return { ok: true, message: "已点发送" };
+  }
+
+  // —— B 站发送失败时的兜底：复制 + 点开这条的回复框 + 把话填进去 ——
+  function deepAll(root, sel) {
+    const out = [];
+    (function walk(node, depth) {
+      if (!node || depth > 8) return;
+      try {
+        out.push.apply(out, node.querySelectorAll(sel));
+      } catch (e) {
+        /* 老浏览器忽略 */
+      }
+      const kids = node.querySelectorAll("*");
+      for (let i = 0; i < kids.length; i += 1) {
+        if (kids[i].shadowRoot) walk(kids[i].shadowRoot, depth + 1);
+      }
+    })(root, 0);
+    return out;
+  }
+
+  function findReplyButton(unit) {
+    const nodes = deepAll(unit.shadowRoot || unit, "div,span,button,a");
+    for (const node of nodes) {
+      if (node.classList && node.classList.contains("m-chip")) continue;
+      const label = (node.textContent || "").trim();
+      if (label !== "回复") continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width < 6 || rect.height < 6) continue;
+      return node;
+    }
+    return null;
+  }
+
+  function findBiliEditor(unit) {
+    const root = unit.shadowRoot || unit;
+    const scopes = [root, document];
+    for (const scope of scopes) {
+      const list = deepAll(scope, 'textarea, div[contenteditable="true"], [contenteditable=""]');
+      for (const el of list) {
+        if (!el.getClientRects().length) continue;
+        if (el.closest && el.closest(".m-composer")) continue;
+        return el;
+      }
+    }
+    return null;
+  }
+
+  async function biliFallbackCompose(unit, content) {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(content);
+      copied = true;
+    } catch (e) {
+      copied = false;
+    }
+    const btn = findReplyButton(unit);
+    if (btn) {
+      try {
+        btn.click();
+      } catch (e) {
+        /* 点不动就算了 */
+      }
+    }
+    let editor = null;
+    for (let i = 0; i < 15; i += 1) {
+      await sleep(200);
+      editor = findBiliEditor(unit);
+      if (editor) break;
+    }
+    if (!editor) {
+      return {
+        ok: false,
+        message: copied ? "发送失败，已复制（没找到回复框，手动点「回复」再粘）" : "发送失败，也没复制成功",
+      };
+    }
+    try {
+      editor.focus();
+      if (editor.tagName === "TEXTAREA") {
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value"
+        ).set;
+        setter.call(editor, content);
+        editor.dispatchEvent(new Event("input", { bubbles: true }));
+      } else {
+        document.execCommand("selectAll", false, null);
+        document.execCommand("insertText", false, content);
+      }
+    } catch (e) {
+      return { ok: false, message: "已复制，但自动填字失败，请手动 Ctrl+V" };
+    }
+    return {
+      ok: true,
+      message: "发送失败，已复制并填进回复框 —— 检查一下再点发送",
+    };
   }
 
   // —— B 站发评论：在**页面里**直接发 ——

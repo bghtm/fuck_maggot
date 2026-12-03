@@ -18,6 +18,8 @@ import json
 import os
 import re
 import secrets
+import struct
+import sys
 import threading
 import time
 import traceback
@@ -491,6 +493,53 @@ _OPENABLE_HOSTS = (
     "hdslb.com",
 )
 
+# —— 网页图标（任务栏 / 窗口用的是页面 favicon，不是 exe 图标）——
+_favicon_cache: dict[str, bytes] = {}
+
+
+def _asset_ico() -> Path | None:
+    """找 assets/maggot.ico：打包后在 _MEIPASS，源码运行时在仓库根。"""
+    roots = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.append(Path(meipass))
+    roots.append(Path(__file__).resolve().parents[1])
+    for root in roots:
+        path = root / "assets" / "maggot.ico"
+        if path.exists():
+            return path
+    return None
+
+
+def _favicon_png(size: int = 128) -> bytes:
+    """从 .ico 里抠出指定尺寸的 PNG（ICO 里存的就是 PNG，直接切片）。"""
+    key = f"{size}"
+    if key in _favicon_cache:
+        return _favicon_cache[key]
+    path = _asset_ico()
+    if not path:
+        return b""
+    try:
+        data = path.read_bytes()
+        count = struct.unpack("<H", data[4:6])[0]
+        best = None
+        for i in range(count):
+            entry = 6 + 16 * i
+            w = data[entry] or 256
+            length = struct.unpack("<I", data[entry + 8 : entry + 12])[0]
+            offset = struct.unpack("<I", data[entry + 12 : entry + 16])[0]
+            if w == size:
+                best = data[offset : offset + length]
+                break
+            if w >= 64 and best is None:
+                best = data[offset : offset + length]
+        if not best:
+            return b""
+        _favicon_cache[key] = best
+        return best
+    except Exception:  # noqa: BLE001
+        return b""
+
 
 def _openable(url: str) -> bool:
     """只允许让本机 ShellExecute 打开 X 的链接，别把 /api/open 变成任意命令执行。"""
@@ -592,6 +641,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "message": "token 不对"}, 403)
             return self._send(200, PAGE.replace("__TOKEN__", self.app.token).encode("utf-8"),
                               "text/html; charset=utf-8")
+        if parsed.path in ("/favicon.ico", "/favicon.png"):
+            # 任务栏 / 窗口标题栏的图标来自页面 favicon，不是 exe 图标。
+            # 不带 token：浏览器取 favicon 时不会带查询串。
+            png = _favicon_png(128)
+            if png:
+                return self._send(200, png, "image/png")
+            return self._send(404, b"", "image/png")
         if parsed.path == "/api/ping":
             # 采集器用它判断「软件开着没 + 口令对不对」。不回任何数据。
             provided = token or (self.headers.get("X-Maggot-Token") or "")
@@ -1814,6 +1870,8 @@ PAGE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>蛆除打辱 · 蛆虫扫地机</title>
+<link rel="icon" type="image/png" sizes="128x128" href="/favicon.png">
+<link rel="apple-touch-icon" href="/favicon.png">
 <style>
 :root{--bg:#0e1013;--card:#161a20;--line:#242a33;--ink:#e6e8eb;--dim:#8b95a3;
 --red:#e5484d;--amber:#f5a524;--green:#3ba55d;--blue:#3b82f6}
