@@ -160,10 +160,13 @@ class ShippedLexiconTests(unittest.TestCase):
         self.assertEqual(verdict.suggested, "review")
 
     def test_shipped_lexicon_matches_builtin_count(self):
-        cfg = load_config(REPO_ROOT)
-        entries, _ = load_for(cfg)
-        from fuck_maggot.lexicon import DEFAULT_ENTRIES
+        from fuck_maggot.config import load_config
+        from fuck_maggot.lexicon import DEFAULT_ENTRIES, load_lexicon
 
+        cfg = load_config(REPO_ROOT)
+        # 只比**内置那份**（lexicon.toml）；lexicon.custom.toml 是用户自己加的，
+        # 数量本来就会变，不该让它把这条测试顶掉
+        entries, _ = load_lexicon(cfg.lexicon_path)
         self.assertEqual(
             len(entries),
             len(DEFAULT_ENTRIES),

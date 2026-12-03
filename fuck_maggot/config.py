@@ -38,6 +38,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "aggression_gate": 1.5,
         "opinion": 0.7,
     },
+    # 大模型（OpenAI 兼容接口）。默认关着，key 存在 secrets/llm.json，
+    # 界面上填的会覆盖这里的默认值。
+    "llm": {
+        "enabled": False,
+        "base_url": "https://api.deepseek.com/v1",
+        "model": "deepseek-chat",
+        "timeout": 40,
+        "temperature": 0.7,
+        "max_tokens": 500,
+        "auto_per_ingest": 20,
+    },
 }
 
 
@@ -59,6 +70,24 @@ class Actions:
 
 
 @dataclass(frozen=True)
+class Llm:
+    """大模型（OpenAI 兼容：/chat/completions）。"""
+
+    enabled: bool = False
+    base_url: str = "https://api.deepseek.com/v1"
+    api_key: str = ""
+    model: str = "deepseek-chat"
+    timeout: float = 40.0
+    temperature: float = 0.7
+    max_tokens: int = 500
+    auto_per_ingest: int = 20
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.enabled and self.api_key and self.base_url and self.model)
+
+
+@dataclass(frozen=True)
 class Config:
     root: Path
     data_dir: Path
@@ -77,6 +106,7 @@ class Config:
     max_items: int = 500
     rules: Rules = field(default_factory=Rules)
     actions: Actions = field(default_factory=Actions)
+    llm: Llm = field(default_factory=Llm)
     weights: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_CONFIG["weights"]))
     bridge_token: str = "maggot-local"
     bridge_port: int = 8765
@@ -170,6 +200,27 @@ def load_config(root: str | Path | None = None, config_path: str | Path | None =
         daily_cap=max(0, int(actions_raw.get("daily_cap", 40))),
     )
 
+    # 大模型：config.toml 的 [llm] 是默认值，secrets/llm.json（界面里填的）覆盖它
+    llm_raw = dict(raw.get("llm", {}))
+    try:
+        from .llm import load_saved as _load_llm_saved
+
+        saved = _load_llm_saved(root_path)
+    except Exception:  # noqa: BLE001 - 读不到就当没配
+        saved = {}
+    if isinstance(saved, dict) and saved:
+        llm_raw.update(saved)
+    llm = Llm(
+        enabled=bool(llm_raw.get("enabled", False)),
+        base_url=str(llm_raw.get("base_url") or "https://api.deepseek.com/v1").rstrip("/"),
+        api_key=str(llm_raw.get("api_key") or ""),
+        model=str(llm_raw.get("model") or "deepseek-chat"),
+        timeout=float(llm_raw.get("timeout", 40) or 40),
+        temperature=float(llm_raw.get("temperature", 0.7) or 0.7),
+        max_tokens=max(64, int(llm_raw.get("max_tokens", 500) or 500)),
+        auto_per_ingest=max(0, int(llm_raw.get("auto_per_ingest", 20) or 0)),
+    )
+
     return Config(
         root=root_path,
         data_dir=data_dir,
@@ -184,6 +235,7 @@ def load_config(root: str | Path | None = None, config_path: str | Path | None =
         max_items=int(fetch.get("max_items", 500)),
         rules=rules,
         actions=actions,
+        llm=llm,
         weights={k: float(v) for k, v in raw.get("weights", {}).items()},
         bridge_token=str(bridge.get("token", "maggot-local")),
         bridge_port=int(bridge.get("port", 8765)),

@@ -32,8 +32,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from .act import ActionRefused, Executor
-from .classify import Classifier
-from .config import Config
+from .classify import Classifier, Signal, Verdict
+from .config import Config, load_config
 from .cookies import load_cookies, missing_for, missing_required, parse_cookie_text, save_cookies
 from .http import AuthError, XError, Session
 from .lexicon import (
@@ -46,6 +46,7 @@ from .lexicon import (
 from .mask import mask_evidence, mask_text
 from . import platforms
 from . import bili
+from . import llm as llm_mod
 from .models import Author, Item
 from .pipeline import classify_pending
 from .report import evidence
@@ -98,6 +99,12 @@ class App:
     bili_profile: dict = field(default_factory=dict)
     bili_profile_at: float = 0.0
     bili_profile_lock: threading.Lock = field(default_factory=threading.Lock)
+    # 大模型自动判定的后台队列（开关打开时才用）
+    llm_queue: list = field(default_factory=list)
+    llm_thread: threading.Thread | None = None
+    llm_lock: threading.Lock = field(default_factory=threading.Lock)
+    llm_done: int = 0
+    llm_error: str = ""
 
     def reload_lexicon(self) -> None:
         entries, warnings = load_for(self.cfg)
@@ -604,6 +611,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "text": "", "exists": True})
             text = "; ".join(f"{k}={v}" for k, v in sorted(jar.items()))
             return self._json({"ok": True, "text": text, "exists": True})
+        if parsed.path == "/api/llm":
+            return self._json({"ok": True, "llm": self._llm_payload()})
         if parsed.path == "/api/state":
             return self._json(self._state())
         if parsed.path == "/api/items":
@@ -708,6 +717,18 @@ class Handler(BaseHTTPRequestHandler):
                             deleted += 1
                 return self._json({"ok": True, "message": f"已删除 {deleted} 条"})
             return self._json(self._wrap(lambda: start_batch(self.app, action, ids, live, confirm)))
+        if parsed.path == "/api/llm_config":
+            return self._json(self._wrap(lambda: self._llm_save(payload)))
+        if parsed.path == "/api/llm_classify":
+            ids = [str(i) for i in (payload.get("ids") or []) if i]
+            return self._json(self._wrap(lambda: self._llm_classify(ids)))
+        if parsed.path == "/api/llm_attack":
+            text = str(payload.get("text") or "").strip()
+            return self._json(self._wrap(lambda: self._llm_attack(text)))
+        if parsed.path == "/api/bili_reply":
+            item_id = str(payload.get("item_id") or "")
+            content = str(payload.get("content") or "").strip()
+            return self._json(self._wrap(lambda: self._bili_reply(item_id, content)))
         if parsed.path == "/api/bili_report":
             ids = [str(i) for i in (payload.get("ids") or []) if i]
             reason = int(payload.get("reason") or 4)
@@ -727,6 +748,168 @@ class Handler(BaseHTTPRequestHandler):
                 {"ok": True, "message": f"清掉 {removed} 条定位不到原帖的条目"}
             )
         return self._json({"ok": False, "message": "not found"}, 404)
+
+    # —— 大模型 ——
+    def _llm_payload(self) -> dict:
+        llm = self.app.cfg.llm
+        return {
+            "enabled": bool(llm.enabled),
+            "base_url": llm.base_url,
+            "model": llm.model,
+            "has_key": bool(llm.api_key),
+            "key_hint": (llm.api_key[:4] + "…" + llm.api_key[-4:]) if len(llm.api_key) >= 10 else "",
+            "auto_per_ingest": llm.auto_per_ingest,
+            "temperature": llm.temperature,
+            "ready": llm.ready,
+            "done": self.app.llm_done,
+            "error": self.app.llm_error,
+        }
+
+    def _llm_save(self, payload: dict) -> dict:
+        values: dict = {}
+        for key in ("enabled", "base_url", "model", "auto_per_ingest", "temperature"):
+            if key in payload:
+                values[key] = payload[key]
+        # key 留空 = 不改（避免界面上看不到旧 key 就把它清掉）
+        if str(payload.get("api_key") or "").strip():
+            values["api_key"] = str(payload["api_key"]).strip()
+        if payload.get("clear_key"):
+            values["api_key"] = ""
+        if "base_url" in values:
+            values["base_url"] = str(values["base_url"]).strip().rstrip("/")
+        llm_mod.save_config(self.app.cfg.root, values)
+        self.app.cfg = load_config(self.app.cfg.root)
+        return {"ok": True, "message": "大模型配置已保存", "llm": self._llm_payload()}
+
+    def _verdict_from_llm(self, item_id: str, text: str, got: dict) -> Verdict:
+        cfg = self.app.cfg
+        score = float(got.get("score") or 0)
+        labels = list(got.get("labels") or [])
+        if score >= cfg.rules.min_score_block and labels:
+            suggested = "block"
+        elif score >= cfg.rules.min_score_review or labels:
+            suggested = "review"
+        else:
+            suggested = "ignore"
+        signal = Signal(
+            code="llm",
+            weight=score,
+            detail=got.get("reason") or "大模型判定",
+        )
+        return Verdict(
+            item_id=item_id,
+            score=score,
+            harassment=score,
+            opinion=0.0,
+            signals=[signal],
+            categories=["llm"],
+            labels=labels,
+            suggested=suggested,
+            opinion_only=False,
+            locked=False,
+        )
+
+    def _llm_classify(self, ids: list[str]) -> dict:
+        llm = self.app.cfg.llm
+        if not llm.ready:
+            return {"ok": False, "message": "大模型没配置好：设置 →「大模型」里打开开关并填 Key"}
+        results = []
+        with Store(self.app.cfg.db_path) as store:
+            for item_id in ids:
+                row = store.item(item_id)
+                if row is None:
+                    continue
+                try:
+                    got = llm_mod.classify(self.app.cfg, row["text"] or "")
+                except llm_mod.LlmError as exc:
+                    results.append({"id": item_id, "ok": False, "message": str(exc)})
+                    continue
+                store.save_verdict(self._verdict_from_llm(item_id, row["text"] or "", got))
+                results.append({"id": item_id, "ok": True, **got})
+        ok = sum(1 for r in results if r["ok"])
+        if not results:
+            return {"ok": False, "message": "没有要判定的条目"}
+        if ok == 0:
+            return {"ok": False, "message": results[0].get("message") or "判定失败", "results": results}
+        return {
+            "ok": True,
+            "message": f"大模型判定 {ok} 条" + (f"，{len(results) - ok} 条失败" if ok < len(results) else ""),
+            "results": results,
+        }
+
+    def _llm_attack(self, text: str) -> dict:
+        if not self.app.cfg.llm.ready:
+            return {"ok": False, "message": "大模型没配置好：设置 →「大模型」里打开开关并填 Key"}
+        try:
+            out = llm_mod.attack(self.app.cfg, text)
+        except llm_mod.LlmError as exc:
+            return {"ok": False, "message": str(exc)}
+        if not out:
+            return {"ok": False, "message": "模型没返回内容"}
+        return {"ok": True, "text": out}
+
+    # —— 大模型自动判定（后台队列，不拖慢采集）——
+    def _queue_llm(self, items: list[dict]) -> None:
+        llm = self.app.cfg.llm
+        if not llm.ready or not items:
+            return
+        cap = llm.auto_per_ingest or 20
+        with self.app.llm_lock:
+            self.app.llm_queue.extend(items[:cap])
+            if self.app.llm_thread and self.app.llm_thread.is_alive():
+                return
+            self.app.llm_thread = threading.Thread(
+                target=self._llm_worker, daemon=True, name="maggot-llm"
+            )
+            self.app.llm_thread.start()
+
+    def _llm_worker(self) -> None:
+        while True:
+            with self.app.llm_lock:
+                if not self.app.llm_queue:
+                    return
+                item_id, text = self.app.llm_queue.pop(0)
+            try:
+                got = llm_mod.classify(self.app.cfg, text)
+            except llm_mod.LlmError as exc:
+                self.app.llm_error = str(exc)[:200]
+                continue
+            try:
+                with Store(self.app.cfg.db_path) as store:
+                    if store.item(item_id) is not None:
+                        store.save_verdict(self._verdict_from_llm(item_id, text, got))
+                        self.app.llm_done += 1
+                        self.app.llm_error = ""
+            except Exception as exc:  # noqa: BLE001
+                self.app.llm_error = str(exc)[:200]
+
+    # —— 回复 B 站评论 ——
+    def _bili_reply(self, item_id: str, content: str) -> dict:
+        if not content:
+            return {"ok": False, "message": "内容是空的"}
+        with Store(self.app.cfg.db_path) as store:
+            row = store.item(item_id)
+        if row is None or (row["platform"] or "x") != "bilibili":
+            return {"ok": False, "message": "只能回复 B 站评论"}
+        res = bili.reply_to(self.app.cfg, row["id"], row["url"] or "", content)
+        if res.get("ok"):
+            with Store(self.app.cfg.db_path) as store:
+                store.record_action(
+                    str(row["author_id"] or ""),
+                    "reply",
+                    screen_name=str(row["screen_name"] or ""),
+                    dry_run=False,
+                    ok=True,
+                    detail=content[:200],
+                    item_id=item_id,
+                    tweet_id=str(row["id"] or ""),
+                    score=float(row["score"] or 0),
+                    labels=str(row["labels"] or ""),
+                    reason="已回复",
+                    text=str(row["text"] or ""),
+                    url=str(row["url"] or ""),
+                )
+        return res
 
     # —— 举报 B 站评论（协议：api.bilibili.com/x/v2/reply/report）——
     def _bili_report(self, ids: list[str], reason: int = 4) -> dict:
@@ -925,6 +1108,7 @@ class Handler(BaseHTTPRequestHandler):
         cfg = self.app.cfg
         added = 0
         skipped_self = 0
+        fresh: list[tuple[str, str]] = []
         counts: dict[str, int] = {"total": 0, "block": 0, "review": 0, "ignore": 0}
 
         with Store(cfg.db_path) as store:
@@ -972,6 +1156,7 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 if store.add_item(item):
                     added += 1
+                    fresh.append((item.key, item.text))
             if added:
                 counts = classify_pending(cfg, self.app.classifier(), store)
 
@@ -979,6 +1164,9 @@ class Handler(BaseHTTPRequestHandler):
             with self.app._lock:
                 self.app.ingested += added
                 self.app.last_ingest = time.time()
+            # 开了大模型的话，把新条目丢进后台队列补判（不阻塞采集）
+            if self.app.cfg.llm.ready:
+                self._queue_llm(fresh)
 
         return {
             "ok": True,
@@ -1228,6 +1416,7 @@ class Handler(BaseHTTPRequestHandler):
             "last_ingest": int(time.time() - self.app.last_ingest) if self.app.last_ingest else -1,
             "collector": collector,
             "bili": self._bili_profile(),
+            "llm": self._llm_payload(),
         }
         with self.app._lock:
             job = self.app.job
@@ -1748,15 +1937,17 @@ font-size:11px;margin-left:4px}
 </div>
 
 <div class="modal" id="setupModal"><div class="sheet" style="width:min(620px,100%)">
-  <div class="qhead"><span>设置 cookie</span><button id="setupClose">关闭</button></div>
+  <div class="qhead"><span>设置</span><button id="setupClose">关闭</button></div>
   <div style="margin:8px 0 4px"><button class="ctab active" data-ck="x">推特</button>
-    <button class="ctab" data-ck="bilibili">B站</button></div>
+    <button class="ctab" data-ck="bilibili">B站</button>
+    <button class="ctab" data-ck="llm">大模型</button></div>
+  <div id="ckPanel">
   <p class="evid" id="setupHint">没有 cookie 也能用：采集、导入、打分、看界面都不需要它。
-  只有「拉黑」和「删 B 站评论」要。<br>
+  只有「拉黑」「删评论」「举报」「回复」要。<br>
   <b>推特</b>：登录 x.com → F12 → Network → 点任一请求 → 复制请求头里 <b>Cookie</b> 整行，
   或者只填 <b>auth_token</b> 和 <b>ct0</b>。<br>
   <b>B站</b>：登录后 F12 → Application → Cookies，至少要有 <b>SESSDATA</b>；
-  拉黑 / 删评论还需要 <b>bili_jct</b>。</p>
+  拉黑 / 删评论 / 举报 / 回复还需要 <b>bili_jct</b>。</p>
   <textarea id="setupCookies" class="setup-in" placeholder="auth_token=xxxx; ct0=yyyy   （整段 Cookie 直接粘也行）"></textarea>
   <input id="setupHandle" class="setup-in line" placeholder="你的 handle（可选，例如 bghtmqwq）">
   <div class="qacts"><button id="setupSave" class="b-open">保存</button>
@@ -1764,6 +1955,40 @@ font-size:11px;margin-left:4px}
   <p class="evid" id="setupMsg"></p>
   <p class="evid">cookie 只写进本机的
   <code>secrets/cookies.json</code>（B 站是 <code>cookies_bilibili.json</code>），不上传任何地方。</p>
+  </div>
+
+  <div id="llmPanel" style="display:none">
+    <p class="evid">接一个大模型（OpenAI 兼容接口，如 DeepSeek / OpenAI / 本地 Ollama）来
+    <b>判断评论是否违规并打分</b>，也可以用它生成「回复」。</p>
+    <label class="toggle" style="margin:2px 0 10px">
+      <input type="checkbox" id="llmEnabled"> 启用大模型
+    </label>
+    <p class="evid" style="margin:9px 0 2px">接口地址（到 /v1 为止）</p>
+    <input id="llmBase" class="setup-in line" placeholder="https://api.deepseek.com/v1">
+    <p class="evid" style="margin:9px 0 2px">API Key</p>
+    <input id="llmKey" class="setup-in line" type="password" placeholder="sk-…（留空=不改）">
+    <p class="evid" style="margin:9px 0 2px">模型名</p>
+    <input id="llmModel" class="setup-in line" placeholder="deepseek-chat">
+    <p class="evid" style="margin:9px 0 2px">每次采集最多自动判几条（0 = 只手动）</p>
+    <input id="llmAuto" class="setup-in line" type="number" min="0" max="200" value="20">
+    <div class="qacts"><button id="llmSave" class="b-open">保存大模型配置</button>
+      <button id="llmClearKey">清除 Key</button></div>
+    <p class="evid" id="llmMsg"></p>
+    <p class="evid">key 存在本机 <code>secrets/llm.json</code>，不上传任何地方。
+    开会自动判新条目（后台线程，不拖慢采集）；卡片上也有「AI 判定」手动跑。</p>
+  </div>
+</div></div>
+
+<div class="modal" id="replyModal"><div class="sheet" style="width:min(640px,100%)">
+  <div class="qhead"><span>回复这条评论</span><button id="replyClose">关闭</button></div>
+  <p class="evid" id="replyTarget"></p>
+  <textarea id="replyText" class="setup-in" style="min-height:110px" placeholder="写点什么…"></textarea>
+  <div class="qacts">
+    <button id="replyAttack" class="b-block">攻击</button>
+    <button id="replySend" class="b-open">发送</button>
+    <span class="evid" id="replyMsg" style="margin:0 0 0 8px"></span>
+  </div>
+  <p class="evid">「攻击」= 让大模型按提示词写一句刻薄回复（会覆盖编辑框）；「发送」= 真的以你的账号回复到 B 站。</p>
 </div></div>
 
 <div class="modal" id="auditModal"><div class="sheet" style="width:min(1080px,100%)">
@@ -1971,6 +2196,8 @@ function cardHtml(it){
         ${authorUrl ? '<button data-act="author">作者</button>' : ''}
         ${it.own_thread && url ? '<button class="b-hide" data-act="hide">隐藏</button>' : ''}
         ${url ? '<button class="b-open" data-act="report">举报</button>' : ''}
+        ${it.platform === "bilibili" ? '<button class="b-open" data-act="reply">回复</button>' : ''}
+        <button data-act="llm" class="b-open" title="用大模型判断这条是否违规">AI 判定</button>
         ${it.platform === "bilibili" ? '<button class="b-del" data-act="bili-del" title="删掉 B 站上的这条评论（要 B 站 cookie）">删除</button>' : ''}
         ${it.restorable
           ? '<button class="b-open" data-act="restore">恢复待处理</button>'
@@ -2514,10 +2741,49 @@ document.querySelectorAll("[data-ck]").forEach(btn=>{
     document.querySelectorAll("[data-ck]").forEach(b=>b.classList.remove("active"));
     btn.classList.add("active");
     ckPlatform = btn.dataset.ck || "x";
+    const isLlm = ckPlatform === "llm";
+    el("ckPanel").style.display = isLlm ? "none" : "";
+    el("llmPanel").style.display = isLlm ? "" : "none";
+    if(isLlm){ fillLlmForm(); return; }
     el("setupCookies").placeholder = CK_HINT[ckPlatform] || CK_HINT.x;
     el("setupHandle").style.display = ckPlatform === "x" ? "" : "none";
     fillSavedCookies();
   });
+});
+
+// —— 大模型设置 ——
+let llmState = {};
+async function fillLlmForm(){
+  const d = await api("/api/llm");
+  llmState = (d && d.llm) || {};
+  el("llmEnabled").checked = !!llmState.enabled;
+  el("llmBase").value = llmState.base_url || "";
+  el("llmModel").value = llmState.model || "";
+  el("llmAuto").value = llmState.auto_per_ingest == null ? 20 : llmState.auto_per_ingest;
+  el("llmKey").value = "";
+  el("llmKey").placeholder = llmState.has_key
+    ? `已保存（${llmState.key_hint || "已设置"}），留空=不改`
+    : "sk-…（还没设置）";
+  el("llmMsg").textContent = llmState.ready ? "已就绪" : "还没配置好";
+}
+el("llmSave").addEventListener("click", async ()=>{
+  const body = {
+    enabled: el("llmEnabled").checked,
+    base_url: el("llmBase").value.trim(),
+    model: el("llmModel").value.trim(),
+    auto_per_ingest: Number(el("llmAuto").value || 0),
+  };
+  const key = el("llmKey").value.trim();
+  if(key) body.api_key = key;
+  el("llmMsg").textContent = "保存中…";
+  const r = await api("/api/llm_config", body);
+  el("llmMsg").textContent = r.message || (r.ok ? "已保存" : "保存失败");
+  if(r.ok){ toast("大模型配置已保存"); fillLlmForm(); load(); }
+});
+el("llmClearKey").addEventListener("click", async ()=>{
+  const r = await api("/api/llm_config", {clear_key: true, enabled: false});
+  el("llmMsg").textContent = r.message || "已清除";
+  fillLlmForm();
 });
 
 el("setupSave").addEventListener("click", async ()=>{
@@ -2536,6 +2802,42 @@ el("setupSave").addEventListener("click", async ()=>{
     setTimeout(()=>{ el("setupModal").classList.remove("on"); load(); }, 700);
   }
 });
+// —— 回复（B 站）——
+let replyId = "";
+function openReply(id){
+  const it = items.find(x => x.id === id) || {};
+  replyId = id;
+  el("replyTarget").textContent = `原评论：${it.text || ""}`;
+  el("replyText").value = "";
+  el("replyMsg").textContent = "";
+  el("replyModal").classList.add("on");
+  setTimeout(()=> el("replyText").focus(), 60);
+}
+el("replyClose").addEventListener("click", ()=> el("replyModal").classList.remove("on"));
+el("replyModal").addEventListener("click", (e)=>{
+  if(e.target.id === "replyModal") el("replyModal").classList.remove("on");
+});
+el("replyAttack").addEventListener("click", async ()=>{
+  const it = items.find(x => x.id === replyId) || {};
+  if(!it.text){ el("replyMsg").textContent = "没有原文"; return; }
+  el("replyMsg").textContent = "让大模型写…";
+  const r = await api("/api/llm_attack", {text: it.text});
+  if(!r.ok){ el("replyMsg").textContent = r.message || "失败"; return; }
+  el("replyText").value = r.text || "";
+  el("replyMsg").textContent = "已生成，可以改一改再发";
+});
+el("replySend").addEventListener("click", async ()=>{
+  const content = el("replyText").value.trim();
+  if(!content){ el("replyMsg").textContent = "内容是空的"; return; }
+  el("replyMsg").textContent = "发送中…";
+  const r = await api("/api/bili_reply", {item_id: replyId, content});
+  el("replyMsg").textContent = r.message || (r.ok ? "已发送" : "失败");
+  if(r.ok){
+    toast("已回复到 B 站");
+    setTimeout(()=> el("replyModal").classList.remove("on"), 700);
+  }
+});
+
 el("clearClose").addEventListener("click", ()=> el("clearModal").classList.remove("on"));
 el("clearModal").addEventListener("click", (e)=>{
   if(e.target.id === "clearModal") el("clearModal").classList.remove("on");
@@ -2691,6 +2993,17 @@ list.addEventListener("click", async (e)=>{
   if(action === "hide"){
     openUrl(card.dataset.url);
     toast("已打开。在推文右上 ⋯ 里点「隐藏回复」。");
+    return;
+  }
+  if(action === "llm"){
+    toast("大模型判定中…", true);
+    const r = await api("/api/llm_classify", {ids: [id]});
+    toast(r.message || (r.ok ? "已判定" : "失败"), r.ok);
+    if(r.ok) load();
+    return;
+  }
+  if(action === "reply"){
+    openReply(id);
     return;
   }
   if(action === "report"){

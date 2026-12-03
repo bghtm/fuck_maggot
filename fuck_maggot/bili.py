@@ -228,6 +228,57 @@ def block_many(cfg, mids: list[str]) -> dict:
             "message": message, "results": results}
 
 
+REPLY_URL = "https://api.bilibili.com/x/v2/reply/add"
+
+
+def reply_to(cfg, item_id: str, url: str, content: str) -> dict:
+    """回复一条评论（楼中楼）。root/parent 都指向被回复的那条。"""
+    content = (content or "").strip()
+    if not content:
+        return {"ok": False, "message": "内容是空的"}
+    m = _RPID.match(item_id or "")
+    if not m:
+        return {"ok": False, "message": "这条没有 rpid，回不了"}
+    rpid = m.group(1)
+    bvid = bvid_of(url)
+    if not bvid:
+        return {"ok": False, "message": "链接里没有 BV 号"}
+    jar = load_bili_cookies(cfg)
+    if not jar.get("SESSDATA"):
+        return {"ok": False, "message": "没找到 B 站 cookie：先在「设置 cookie → B站」里存"}
+    if not jar.get("bili_jct"):
+        return {"ok": False, "message": "B 站 cookie 里缺 bili_jct（发送要它做 csrf）"}
+    try:
+        aid = aid_of(bvid, jar)
+    except BiliError as exc:
+        return {"ok": False, "message": str(exc)}
+    body = urllib.parse.urlencode(
+        {
+            "oid": aid,
+            "type": 1,
+            "root": rpid,
+            "parent": rpid,
+            "message": content,
+            "plat": 1,
+            "gaia_source": "main_web",
+            "csrf": jar.get("bili_jct", ""),
+        }
+    ).encode()
+    try:
+        data = _request(REPLY_URL, jar, data=body)
+    except BiliError as exc:
+        return {"ok": False, "message": str(exc)}
+    code = data.get("code")
+    if code == 0:
+        new = (data.get("data") or {}).get("rpid_str") or (data.get("data") or {}).get("rpid") or ""
+        return {"ok": True, "message": "已发送", "rpid": str(new)}
+    return {
+        "ok": False,
+        "code": code,
+        "message": ERRORS.get(code) or data.get("message") or f"失败（{code}）",
+    }
+
+
 def report_one(
     item_id: str, url: str, jar: dict[str, str], aid_cache: dict[str, int], reason: int = 4
 ) -> dict:

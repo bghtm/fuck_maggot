@@ -35,7 +35,7 @@
   const PANEL_ID = 'fuck-maggot-panel';
 // ==MAGGOT-LEXICON-START==
 // 这段由 tools/gen_js_lexicon.py 自动生成，别手改；改词表后重跑它。
-// 共 104 条（来源：lexicon.toml 或内置默认）
+// 共 105 条（来源：lexicon.toml 或内置默认）
 const LEXICON = [
   {"i":"zh.kuachu","c":"transphobia","t":"harassment","k":"substring","p":"跨畜","w":5.0,"l":"顺蛆"},
   {"i":"zh.kuachu.div","c":"transphobia","t":"harassment","k":"regex","p":"跨\\s*[÷➗／/]","w":4.0,"l":"顺蛆"},
@@ -141,6 +141,7 @@ const LEXICON = [
   {"i":"op.fankua","c":"opinion","t":"opinion","k":"substring","p":"反跨","w":2.0,"l":"劳保"},
   {"i":"op.gendercritical","c":"opinion","t":"opinion","k":"substring","p":"gender critical","w":2.0,"l":"劳保"},
   {"i":"op.terf","c":"opinion","t":"opinion","k":"word","p":"terf","w":1.0,"l":"劳保"},
+  {"i":"custom.6814d9260de865ce","c":"custom","t":"harassment","k":"substring","p":"性变态","w":6.0,"l":""},
 ];
 const LEX_LABELS = ["顺蛆","劳保","自恨","粉蛆","仇恨"];
 const LEX_CATEGORIES = {"transphobia":"反跨侮辱","slur":"侮辱词","threat":"威胁","spam":"引流/垃圾","dogpile":"围攻","nationalism":"极端民族主义","nationalist_slur":"反华扣帽","opinion":"立场用语","custom":"自定义"};
@@ -148,7 +149,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.1.4';
+  const SCRIPT_VERSION = '2.1.5';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 

@@ -383,6 +383,107 @@ class GuiTests(unittest.TestCase):
         self.assertIn("人身攻击", reports[0]["detail"])
         self.assertTrue(reports[0]["ok"])
 
+    # —— 大模型 ——
+    def test_llm_state_and_config_roundtrip(self):
+        before = self.get("/api/llm")
+        self.assertTrue(before["ok"])
+        self.assertFalse(before["llm"]["ready"])  # 默认没配
+
+        res = self.post(
+            "/api/llm_config",
+            {
+                "enabled": True,
+                "base_url": "https://example.com/v1",
+                "api_key": "sk-test-123456",
+                "model": "demo-model",
+                "auto_per_ingest": 3,
+            },
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(res["llm"]["enabled"])
+        self.assertTrue(res["llm"]["has_key"])
+        self.assertEqual(res["llm"]["model"], "demo-model")
+
+        after = self.get("/api/llm")
+        self.assertEqual(after["llm"]["base_url"], "https://example.com/v1")
+        self.assertTrue((self.cfg.root / "secrets" / "llm.json").exists())
+        # 关掉并清 key，别影响后面别的用例
+        self.post("/api/llm_config", {"enabled": False, "clear_key": True})
+
+    def _enable_llm(self):
+        """把 app 的 cfg 临时换成「大模型已就绪」，测试里不打真网络。"""
+        from dataclasses import replace
+
+        from fuck_maggot.config import Llm
+
+        app = self.httpd.app  # type: ignore[attr-defined]
+        if not getattr(app, "_llm_backup", None):
+            app._llm_backup = app.cfg
+        app.cfg = replace(
+            app.cfg,
+            llm=Llm(enabled=True, base_url="https://example.com/v1", api_key="sk-x", model="m"),
+        )
+
+    def _restore_llm(self):
+        app = self.httpd.app  # type: ignore[attr-defined]
+        backup = getattr(app, "_llm_backup", None)
+        if backup is not None:
+            app.cfg = backup
+            app._llm_backup = None
+
+    def test_llm_classify_writes_verdict(self):
+        from unittest import mock
+
+        self._enable_llm()
+        try:
+            fake = {"labels": ["顺蛆"], "score": 6.5, "reason": "测试用"}
+            with mock.patch("fuck_maggot.gui.llm_mod.classify", return_value=fake):
+                res = self.post("/api/llm_classify", {"ids": ["t3"]})
+            self.assertTrue(res["ok"], res)
+            data = self.get("/api/items?only=all")
+            row = next(i for i in data["items"] if i["id"] == "t3")
+            self.assertGreaterEqual(row["score"], 6.0)
+            self.assertIn("顺蛆", row["labels"])
+        finally:
+            self._restore_llm()
+
+    def test_llm_attack_returns_text(self):
+        from unittest import mock
+
+        self._enable_llm()
+        try:
+            with mock.patch("fuck_maggot.gui.llm_mod.attack", return_value="你这话站不住脚"):
+                res = self.post("/api/llm_attack", {"text": "跨畜就是该阉"})
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["text"], "你这话站不住脚")
+        finally:
+            self._restore_llm()
+
+    def test_bili_reply_records_action(self):
+        from unittest import mock
+
+        with Store(self.cfg.db_path) as store:
+            store.add_item(
+                Item(
+                    id="321942584897",
+                    text="要回复的评论",
+                    platform="bilibili",
+                    url="https://www.bilibili.com/video/BV1v9ykzGEx2/#reply321942584897",
+                    author=Author(id="123", screen_name="123"),
+                )
+            )
+        with mock.patch(
+            "fuck_maggot.gui.bili.reply_to", return_value={"ok": True, "message": "已发送"}
+        ):
+            res = self.post(
+                "/api/bili_reply", {"item_id": "bilibili:321942584897", "content": "说两句"}
+            )
+        self.assertTrue(res["ok"], res)
+        log = self.get("/api/actions")
+        replies = [x for x in log["items"] if x["action"] == "reply"]
+        self.assertTrue(replies)
+        self.assertEqual(replies[0]["reason"], "已回复")
+
     def test_cookies_endpoint_prefills_saved(self):
         """设置弹窗的默认文本 = 上次保存的那份 ck。"""
         from fuck_maggot.cookies import save_cookies
