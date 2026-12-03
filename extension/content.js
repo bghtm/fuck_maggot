@@ -1648,7 +1648,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     atk.textContent = "攻击";
     const send = document.createElement("span");
     send.className = "m-chip m-send";
-    send.textContent = isBili ? "发送" : "复制并打开";
+    send.textContent = "发送";
     const msg = document.createElement("span");
     msg.className = "m-c-msg";
 
@@ -1678,17 +1678,17 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         // 推特：先试着直接发送（点开回复框 → 填字 → 点发送）；
         // 不行再退回「复制 + 打开推文」
         msg.textContent = "尝试直接发送…";
+        msg.textContent = "发送中…";
         const tried = await tryXReply(unit, content);
         if (tried.ok) {
-          msg.textContent = "已点发送（去页面确认一下）";
+          msg.textContent = tried.message || "已发送";
           setNotice("推特回复已提交");
           setTimeout(closeComposer, 900);
           return;
         }
-        const url = statusOf(unit).url;
         try {
           await navigator.clipboard.writeText(content);
-          msg.textContent = `自动发送失败（${tried.message}）· 已复制，去回复框 Ctrl+V`;
+          msg.textContent = `自动发送失败（${tried.message}）· 已复制，手动粘贴发送`;
         } catch (e) {
           msg.textContent = `自动发送失败（${tried.message}）· 复制也失败，请手动选中`;
         }
@@ -1805,66 +1805,132 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     });
   }
 
-  // —— 推特「直接发送」：点开回复框 → 填字 → 点发送 ——
-  // X 没有稳定可用的公开接口，只能操纵 DOM。React 的受控输入要靠
-  // execCommand('insertText') 才会触发 input 事件，直接改 value 无效。
-  function xFindEditor() {
-    const sel = 'div[data-testid^="tweetTextarea_"], div[role="textbox"][contenteditable="true"]';
-    const list = Array.from(document.querySelectorAll(sel)).filter(
-      (el) => el.getClientRects().length
-    );
-    return list[list.length - 1] || null;
+  // —— 推特「直接发送」：点开回复框 → 粘贴 → 点发送 ——
+  // X 没有稳定可用的公开接口，只能操纵 DOM。React/Lexical 的受控输入
+  // 必须靠 paste 事件或 execCommand('insertText') 才会更新内部状态，
+  // 直接改 textContent 只会让按钮一直灰着。
+  function visible(el) {
+    return !!(el && el.getClientRects().length);
   }
 
-  function xFindSendButton() {
-    const ids = ["tweetButtonInline", "tweetButton"];
-    for (const id of ids) {
-      const btns = Array.from(
-        document.querySelectorAll(`[data-testid="${id}"]`)
-      ).filter((el) => el.getClientRects().length);
-      if (btns.length) return btns[btns.length - 1];
+  function xEditor() {
+    // 编辑区通常是 [data-testid^="tweetTextarea_"] 里的 [contenteditable="true"]
+    const wraps = Array.from(
+      document.querySelectorAll('div[data-testid^="tweetTextarea_"]')
+    ).filter(visible);
+    if (wraps.length) {
+      const wrap = wraps[wraps.length - 1];
+      const inner = wrap.querySelector('[contenteditable="true"]') || wrap;
+      return inner;
+    }
+    const cands = Array.from(
+      document.querySelectorAll(
+        'div[role="textbox"][contenteditable="true"], [contenteditable="true"][data-contents="true"]'
+      )
+    ).filter(visible);
+    return cands[cands.length - 1] || null;
+  }
+
+  function xSendButton() {
+    for (const id of ["tweetButtonInline", "tweetButton"]) {
+      const list = Array.from(document.querySelectorAll(`[data-testid="${id}"]`)).filter(visible);
+      if (list.length) return list[list.length - 1];
     }
     return null;
   }
 
-  function sleep(ms) {
-    return new Promise((r) => setTimeout(r, ms));
+  function xButtonEnabled(btn) {
+    if (!btn) return false;
+    if (btn.disabled) return false;
+    if (btn.getAttribute("aria-disabled") === "true") return false;
+    return true;
+  }
+
+  // 优先 paste 事件（最像真人，Lexical/Draft 都认），再退 insertText
+  function xFill(editor, text) {
+    editor.focus();
+    try {
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } catch (e) {
+      /* 选不中就靠 focus 的默认光标 */
+    }
+    const check = () => (editor.textContent || "").replace(/\s+/g, "").length >= 2;
+
+    try {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", text);
+      editor.dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt })
+      );
+    } catch (e) {
+      /* 有些环境不给构造 ClipboardEvent */
+    }
+    if (check()) return true;
+    try {
+      document.execCommand("insertText", false, text);
+    } catch (e) {
+      /* ignore */
+    }
+    if (check()) return true;
+    // 最后兜底：直接写 textContent 再补一个 input 事件
+    try {
+      editor.textContent = text;
+      editor.dispatchEvent(new InputEvent("input", { bubbles: true, data: text }));
+    } catch (e) {
+      /* ignore */
+    }
+    return check();
   }
 
   async function tryXReply(unit, content) {
-    // 1) 先点开这一条的回复框（卡片上那个气泡按钮）
-    const replyBtn = ownQuery(unit, '[data-testid="reply"]');
-    if (replyBtn) replyBtn.click();
+    // 1) 点开这一条的回复框（卡片上的气泡按钮）
+    const replyBtn = ownQuery(unit, '[data-testid="reply"]') || ownQuery(unit, '[data-testid="reply_btn"]');
+    if (replyBtn) {
+      try {
+        replyBtn.click();
+      } catch (e) {
+        /* ignore */
+      }
+    }
     // 2) 等编辑框出现
     let editor = null;
-    for (let i = 0; i < 12; i += 1) {
+    for (let i = 0; i < 15; i += 1) {
       await sleep(200);
-      editor = xFindEditor();
+      editor = xEditor();
       if (editor) break;
     }
-    if (!editor) return { ok: false, message: "没找到回复框" };
+    if (!editor) return { ok: false, message: "没找到回复框（可能要先展开回复）" };
     // 3) 填字
-    editor.focus();
-    try {
-      document.execCommand("selectAll", false, null);
-      document.execCommand("insertText", false, content);
-    } catch (e) {
-      return { ok: false, message: "填字失败：" + ((e && e.message) || e) };
+    if (!xFill(editor, content)) {
+      return { ok: false, message: "填字失败（编辑框不认程序输入）" };
     }
-    await sleep(300);
-    // 4) 点发送
-    let sent = false;
-    for (let i = 0; i < 12; i += 1) {
-      const btn = xFindSendButton();
-      if (btn && !btn.disabled && btn.getAttribute("aria-disabled") !== "true") {
+    await sleep(350);
+    // 4) 等发送按钮可用再点
+    let clicked = false;
+    for (let i = 0; i < 20; i += 1) {
+      const btn = xSendButton();
+      if (xButtonEnabled(btn)) {
         btn.click();
-        sent = true;
+        clicked = true;
         break;
       }
       await sleep(200);
     }
-    if (!sent) return { ok: false, message: "找不到可点的发送按钮（可能被限流）" };
-    await sleep(800);
+    if (!clicked) return { ok: false, message: "发送按钮一直不可点" };
+    // 5) 确认一下：编辑框消失或内容被清空
+    for (let i = 0; i < 10; i += 1) {
+      await sleep(200);
+      const still = xEditor();
+      if (!still || !(still.textContent || "").trim()) {
+        return { ok: true, message: "已发送" };
+      }
+      if (i === 9) return { ok: true, message: "已点发送（去页面确认一下）" };
+    }
     return { ok: true, message: "已点发送" };
   }
 
