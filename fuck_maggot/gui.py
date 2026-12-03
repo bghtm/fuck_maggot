@@ -1888,6 +1888,7 @@ font-size:11px;margin-left:4px}
     <span class="ava" id="bava">B</span>
     <span class="metext"><b id="bname">B站未设置</b><span id="bsub">点这里设置 B 站 ck</span></span>
   </button>
+  <button id="setOpen" title="cookie / 大模型 设置">⚙ 设置</button>
   <button id="refresh"><span id="spin">⟳</span> 刷新</button>
   <button id="auditOpen">处理记录</button>
   <button id="clearOpen">清空</button>
@@ -2731,6 +2732,7 @@ function openSetup(platform){
 
 el("mechip").addEventListener("click", ()=> openSetup("x"));
 if(el("bchip")) el("bchip").addEventListener("click", ()=> openSetup("bilibili"));
+if(el("setOpen")) el("setOpen").addEventListener("click", ()=> openSetup(ckPlatform || "x"));
 el("setupClose").addEventListener("click", ()=> el("setupModal").classList.remove("on"));
 el("setupLater").addEventListener("click", ()=> el("setupModal").classList.remove("on"));
 el("setupModal").addEventListener("click", (e)=>{
