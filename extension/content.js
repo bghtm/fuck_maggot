@@ -1551,6 +1551,28 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       badge.appendChild(rp);
     }
     styleBadge(badge);
+    maybeAutoAi(unit, badge);
+  }
+
+  // —— 自动判定：开了开关就对新卡片排队跑一次（同一页限量，别把额度烧光）——
+  let autoAiLeft = 0;
+  let autoAiBusy = false;
+
+  function maybeAutoAi(unit, badge) {
+    if (!llmCfg || !llmCfg.enabled || !llmCfg.auto_ai) return;
+    if (unit.dataset.maggotAi === "1") return;
+    const cap = Number(llmCfg.auto_ai_limit || 0) || 15;
+    if (autoAiLeft <= 0) autoAiLeft = cap;
+    if (autoAiLeft <= 0 || autoAiBusy) return;
+    unit.dataset.maggotAi = "1";
+    autoAiLeft -= 1;
+    autoAiBusy = true;
+    setTimeout(() => {
+      const chip = badge.querySelector(".m-ai");
+      aiJudge(unit, badge, chip || badge).finally(() => {
+        autoAiBusy = false;
+      });
+    }, 400);
   }
 
   async function aiJudge(unit, badge, chip) {
@@ -1646,15 +1668,24 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         return;
       }
       if (!isBili) {
-        // 推特：复制 + 打开推文（和软件里一致）
+        // 推特：先试着直接发送（点开回复框 → 填字 → 点发送）；
+        // 不行再退回「复制 + 打开推文」
+        msg.textContent = "尝试直接发送…";
+        const tried = await tryXReply(unit, content);
+        if (tried.ok) {
+          msg.textContent = "已点发送（去页面确认一下）";
+          setNotice("推特回复已提交");
+          setTimeout(closeComposer, 900);
+          return;
+        }
         const url = statusOf(unit).url;
         try {
           await navigator.clipboard.writeText(content);
-          msg.textContent = "已复制，去回复框 Ctrl+V";
+          msg.textContent = `自动发送失败（${tried.message}）· 已复制，去回复框 Ctrl+V`;
         } catch (e) {
-          msg.textContent = "复制失败（浏览器不让），请手动选中";
+          msg.textContent = `自动发送失败（${tried.message}）· 复制也失败，请手动选中`;
         }
-        if (url) window.open(url, "_blank");
+        // 不开新页面：要原帖点卡片上的「打开原帖」就行
         return;
       }
       const d = biliData(unit);
@@ -1678,6 +1709,69 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     document.body.appendChild(wrap);
     composerEl = wrap;
     setTimeout(() => area.focus(), 60);
+  }
+
+  // —— 推特「直接发送」：点开回复框 → 填字 → 点发送 ——
+  // X 没有稳定可用的公开接口，只能操纵 DOM。React 的受控输入要靠
+  // execCommand('insertText') 才会触发 input 事件，直接改 value 无效。
+  function xFindEditor() {
+    const sel = 'div[data-testid^="tweetTextarea_"], div[role="textbox"][contenteditable="true"]';
+    const list = Array.from(document.querySelectorAll(sel)).filter(
+      (el) => el.getClientRects().length
+    );
+    return list[list.length - 1] || null;
+  }
+
+  function xFindSendButton() {
+    const ids = ["tweetButtonInline", "tweetButton"];
+    for (const id of ids) {
+      const btns = Array.from(
+        document.querySelectorAll(`[data-testid="${id}"]`)
+      ).filter((el) => el.getClientRects().length);
+      if (btns.length) return btns[btns.length - 1];
+    }
+    return null;
+  }
+
+  function sleep(ms) {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+
+  async function tryXReply(unit, content) {
+    // 1) 先点开这一条的回复框（卡片上那个气泡按钮）
+    const replyBtn = ownQuery(unit, '[data-testid="reply"]');
+    if (replyBtn) replyBtn.click();
+    // 2) 等编辑框出现
+    let editor = null;
+    for (let i = 0; i < 12; i += 1) {
+      await sleep(200);
+      editor = xFindEditor();
+      if (editor) break;
+    }
+    if (!editor) return { ok: false, message: "没找到回复框" };
+    // 3) 填字
+    editor.focus();
+    try {
+      document.execCommand("selectAll", false, null);
+      document.execCommand("insertText", false, content);
+    } catch (e) {
+      return { ok: false, message: "填字失败：" + ((e && e.message) || e) };
+    }
+    await sleep(300);
+    // 4) 点发送
+    let sent = false;
+    for (let i = 0; i < 12; i += 1) {
+      const btn = xFindSendButton();
+      if (btn && !btn.disabled && btn.getAttribute("aria-disabled") !== "true") {
+        btn.click();
+        sent = true;
+        break;
+      }
+      await sleep(200);
+    }
+    if (!sent) return { ok: false, message: "找不到可点的发送按钮（可能被限流）" };
+    await sleep(800);
+    return { ok: true, message: "已点发送" };
   }
 
   async function deleteReplyFlow(card, badge) {
@@ -2609,12 +2703,22 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     llmToggleText.textContent = '启用';
     llmToggle.append(llmBoxInput, llmToggleText);
 
+    // 自动判定：开了以后每张新卡片自动跑一次 AI（同一页限量，避免烧额度）
+    const autoAiLabel = document.createElement('label');
+    autoAiLabel.style.cssText = 'display:flex;align-items:center;gap:4px;font-size:12px;opacity:.85;margin-top:2px';
+    const autoAiBox = document.createElement('input');
+    autoAiBox.type = 'checkbox';
+    const autoAiText = document.createElement('span');
+    autoAiText.textContent = '自动判定新评论（每页最多 15 条）';
+    autoAiLabel.append(autoAiBox, autoAiText);
+
     function fillLlmForm(cfg) {
       const c = cfg || {};
       inBase.value = c.base_url || '';
       inKey.value = c.api_key || '';
       inModel.value = c.model || '';
       llmBoxInput.checked = !!c.enabled;
+      autoAiBox.checked = !!c.auto_ai;
       llmState.textContent = llmReady() ? '' : '（未配置）';
     }
 
@@ -2624,11 +2728,17 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         base_url: inBase.value.trim().replace(/\/+$/, ''),
         api_key: inKey.value.trim(),
         model: inModel.value.trim(),
+        auto_ai: autoAiBox.checked,
+        auto_ai_limit: 15,
       };
       await sendBg({ type: 'maggot-llm-config', config: cfg });
       llmCfg = cfg;
       llmState.textContent = llmReady() ? '' : '（未配置）';
       setNotice('大模型配置已保存');
+      if (cfg.enabled && cfg.auto_ai) {
+        autoAiLeft = 0;
+        scanNow();
+      }
     }
 
     const btnRow = document.createElement('div');
@@ -2658,9 +2768,15 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const saveBtn = button('保存', saveLlm);
     btnRow.append(getModels, saveBtn);
 
-    llmBox.append(llmHead, inBase, inKey, inModel, modelList, llmToggle, btnRow);
+    llmBox.append(llmHead, inBase, inKey, inModel, modelList, llmToggle, autoAiLabel, btnRow);
     body.append(llmBox);
-    loadLlmCfg().then(fillLlmForm);
+    loadLlmCfg().then((cfg) => {
+      fillLlmForm(cfg);
+      if (llmReady() && cfg && cfg.auto_ai) {
+        autoAiLeft = 0;
+        scanNow();
+      }
+    });
 
     body.append(button('设置端口 / 口令', askSettings));
     body.append(button('复制全部（备用）', copyAll));

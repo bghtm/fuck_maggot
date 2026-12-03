@@ -621,6 +621,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "text": "", "exists": True})
             text = "; ".join(f"{k}={v}" for k, v in sorted(jar.items()))
             return self._json({"ok": True, "text": text, "exists": True})
+        if parsed.path == "/api/diag":
+            return self._json(self._ingest_diag())
         if parsed.path == "/api/llm":
             return self._json({"ok": True, "llm": self._llm_payload()})
         if parsed.path == "/api/state":
@@ -1156,14 +1158,50 @@ class Handler(BaseHTTPRequestHandler):
             }
         return {"ok": True, "results": out}
 
+    def _log_ingest(self, line: str) -> None:
+        """把采集来的请求记一行到 data/ingest.log —— 用户说「收不到」时，
+        这一行能立刻区分「请求根本没到」和「到了但被跳过」。"""
+        try:
+            path = Path(self.app.cfg.data_dir) / "ingest.log"
+            if path.exists() and path.stat().st_size > 512_000:
+                path.replace(path.with_suffix(".log.old"))
+            stamp = time.strftime("%m-%d %H:%M:%S")
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(f"[{stamp}] {line}\n")
+        except Exception:
+            pass
+
+    def _ingest_diag(self) -> dict:
+        """采集诊断：最近 40 行 ingest.log —— 判断「请求到底有没有到」。"""
+        path = Path(self.app.cfg.data_dir) / "ingest.log"
+        lines: list[str] = []
+        if path.exists():
+            try:
+                with path.open("r", encoding="utf-8", errors="replace") as fh:
+                    lines = fh.readlines()[-40:]
+            except OSError:
+                lines = []
+        with Store(self.app.cfg.db_path) as store:
+            ver = store.get_meta("collector_version", "")
+            at = store.get_meta("collector_at", "")
+        return {
+            "ok": True,
+            "collector": ver,
+            "collector_at": _fmt(at, _tz(self.app.cfg.timezone)) if at else "",
+            "log": [ln.rstrip("\n") for ln in lines],
+            "log_path": str(path),
+        }
+
     def _ingest(self, payload: dict) -> dict:
         raw_items = payload.get("items")
         if not isinstance(raw_items, list):
             return {"ok": False, "message": "items 必须是数组"}
+        self._log_ingest(f"收到 {len(raw_items)} 条 · v{payload.get('script_version')} · {payload.get('platform')}")
 
         me = str(payload.get("me") or "").strip().lstrip("@")
         cfg = self.app.cfg
         added = 0
+        duplicate = 0
         skipped_self = 0
         fresh: list[tuple[str, str]] = []
         counts: dict[str, int] = {"total": 0, "block": 0, "review": 0, "ignore": 0}
@@ -1224,10 +1262,15 @@ class Handler(BaseHTTPRequestHandler):
             # 开了大模型的话，把新条目丢进后台队列补判（不阻塞采集）
             if self.app.cfg.llm.ready:
                 self._queue_llm(fresh)
+        self._log_ingest(
+            f"  结果：新增 {added} · 重复 {duplicate} · 自己 {skipped_self}"
+        )
 
         return {
             "ok": True,
+            "parsed": len(raw_items),
             "added": added,
+            "duplicate": duplicate,
             "skipped_self": skipped_self,
             "classified": counts.get("total", 0),
             "block": counts.get("block", 0),
@@ -1271,6 +1314,9 @@ class Handler(BaseHTTPRequestHandler):
             with self.app._lock:
                 self.app.ingested += added
                 self.app.last_ingest = time.time()
+        self._log_ingest(
+            f"  结果：新增 {added} · 重复 {duplicate} · 自己 {skipped_self} · 判定 {counts.get('total', 0)}"
+        )
 
         return {
             "ok": True,
@@ -1282,7 +1328,6 @@ class Handler(BaseHTTPRequestHandler):
             "block": counts.get("block", 0),
             "review": counts.get("review", 0),
         }
-
     # —— 词库 ——
     def _lexicon_state(self) -> dict:
         cfg = self.app.cfg
