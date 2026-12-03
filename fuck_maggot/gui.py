@@ -866,7 +866,10 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": False, "message": "模型没返回内容"}
         return {"ok": True, "text": out}
 
-    # —— 大模型自动判定（后台队列，不拖慢采集）——
+    # —— 大模型：只手动 ——
+    # 用户明确要求「软件层面不要自动用 AI 判定」，所以采集时不会自动跑，
+    # 只有卡片上的「AI 判定」按钮会调 /api/llm_classify。
+    # （_queue_llm / _llm_worker 保留给将来加显式开关用，当前没有任何调用点）
     def _queue_llm(self, items: list[dict]) -> None:
         llm = self.app.cfg.llm
         if not llm.ready or not items:
@@ -1259,9 +1262,7 @@ class Handler(BaseHTTPRequestHandler):
             with self.app._lock:
                 self.app.ingested += added
                 self.app.last_ingest = time.time()
-            # 开了大模型的话，把新条目丢进后台队列补判（不阻塞采集）
-            if self.app.cfg.llm.ready:
-                self._queue_llm(fresh)
+        # 大模型**不自动判定**（用户要求）：只在卡片上手动点「AI 判定」才跑
         self._log_ingest(
             f"  结果：新增 {added} · 重复 {duplicate} · 自己 {skipped_self}"
         )
@@ -2086,8 +2087,8 @@ font-size:11px;margin-left:4px}
       <button id="llmModels" style="white-space:nowrap">获取模型</button>
     </div>
     <datalist id="llmModelList"></datalist>
-    <p class="evid" style="margin:9px 0 2px">每次采集最多自动判几条（0 = 只手动）</p>
-    <input id="llmAuto" class="setup-in line" type="number" min="0" max="200" value="20">
+    <p class="evid" style="margin:9px 0 2px">
+      采集时<b>不会</b>自动用 AI 判定（省额度）。想判哪条，点那张卡片上的「AI 判定」。</p>
     <div class="qacts"><button id="llmSave" class="b-open">保存大模型配置</button>
       <button id="llmTest">测试连接</button>
       <button id="llmClearKey">清除 Key</button></div>
@@ -2900,8 +2901,6 @@ async function fillLlmForm(){
   el("llmEnabled").checked = !!llmState.enabled;
   el("llmBase").value = llmState.base_url || "";
   el("llmModel").value = llmState.model || "";
-  el("llmAuto").value = llmState.auto_per_ingest == null ? 20 : llmState.auto_per_ingest;
-  el("llmKey").value = llmState.api_key || "";
   el("llmKey").placeholder = llmState.has_key
     ? "已保存（留空=不改）"
     : "sk-…（还没设置）";
@@ -2941,7 +2940,6 @@ el("llmSave").addEventListener("click", async ()=>{
     enabled: el("llmEnabled").checked,
     base_url: el("llmBase").value.trim(),
     model: el("llmModel").value.trim(),
-    auto_per_ingest: Number(el("llmAuto").value || 0),
   };
   const key = el("llmKey").value.trim();
   if(key) body.api_key = key;

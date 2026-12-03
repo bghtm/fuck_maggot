@@ -1694,12 +1694,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         return;
       }
       msg.textContent = "发送中…";
-      const res = await sendBg({
-        type: "maggot-bili-reply",
-        rpid: d.rpid,
-        oid: d.oid,
-        text: content,
-      });
+      const res = await pageBiliReply(d.rpid, d.oid, content);
       msg.textContent = (res && res.message) || (res && res.ok ? "已发送" : "失败");
       if (res && res.ok) setTimeout(closeComposer, 900);
     });
@@ -1772,6 +1767,54 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     if (!sent) return { ok: false, message: "找不到可点的发送按钮（可能被限流）" };
     await sleep(800);
     return { ok: true, message: "已点发送" };
+  }
+
+  // —— B 站发评论：在**页面里**直接发 ——
+  // 走后台 service worker 会被 B 站判成 412（Origin 成了 chrome-extension://，
+  // 而且禁改 Referer）。页面里 fetch 的 Origin/Referer 天然就是 www.bilibili.com。
+  async function pageBiliReply(rpid, oid, text) {
+    const jct = (document.cookie.match(/(?:^|;\s*)bili_jct=([^;]+)/) || [])[1] || "";
+    if (!jct) return { ok: false, message: "页面里读不到 bili_jct，先确认已登录 B 站" };
+    const body = new URLSearchParams({
+      oid: String(oid),
+      type: "1",
+      root: String(rpid),
+      parent: String(rpid),
+      message: text,
+      plat: "1",
+      gaia_source: "main_web",
+      csrf: decodeURIComponent(jct),
+    });
+    let res;
+    try {
+      res = await fetch("https://api.bilibili.com/x/v2/reply/add", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+      });
+    } catch (e) {
+      return { ok: false, message: "请求失败：" + ((e && e.message) || e) };
+    }
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (e) {
+      return { ok: false, message: `HTTP ${res.status}（没返回 JSON，多半被风控了）` };
+    }
+    if (data && data.code === 0) return { ok: true, message: "已发送" };
+    const map = {
+      "-101": "没登录（cookie 过期了）",
+      "-111": "csrf 校验失败",
+      "-403": "被限制了，发不出去",
+      12002: "评论功能已关闭 / 评论不存在",
+      12015: "需要先绑定手机号",
+      12016: "被拉黑或权限不够",
+    };
+    return {
+      ok: false,
+      message: map[String(data && data.code)] || (data && data.message) || "发送失败",
+    };
   }
 
   async function deleteReplyFlow(card, badge) {
