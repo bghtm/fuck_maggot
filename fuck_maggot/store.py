@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS archive (
 );
 """
 
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"
 
 # /xxx/status/123 —— 有它才是真推文；没有的条目作者多半是猜出来的
 _STATUS_URL = re.compile(r"/status/\d+", re.IGNORECASE)
@@ -109,6 +109,11 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("items", "reply_to", "TEXT DEFAULT ''"),
     ("items", "labels", "TEXT DEFAULT ''"),
     ("items", "locked", "INTEGER DEFAULT 0"),
+    # 大模型判定单独存一列：只看结果、不改条目归属（用户要求「先别执行操作」）
+    ("items", "llm_score", "REAL DEFAULT 0"),
+    ("items", "llm_labels", "TEXT DEFAULT ''"),
+    ("items", "llm_reason", "TEXT DEFAULT ''"),
+    ("items", "llm_at", "TEXT DEFAULT ''"),
     ("accounts", "avatar", "TEXT DEFAULT ''"),
     # 处理记录要能独立复盘，即使原条目后来被删了也留得住
     ("actions", "item_id", "TEXT DEFAULT ''"),
@@ -539,6 +544,27 @@ class Store:
 
     def _columns(self) -> list[str]:
         return [row[1] for row in self.conn.execute("PRAGMA table_info(items)")]
+
+    def save_llm_verdict(
+        self, item_id: str, score: float, labels: list[str], reason: str = ""
+    ) -> None:
+        """只存大模型给的分数/标签，**不动** score/suggested/status。
+
+        用户要的是「先看看 AI 怎么说」，所以它不该把条目从待处理挪到
+        待复核/建议拉黑，也不该覆盖规则引擎的判定。
+        """
+        self.conn.execute(
+            "UPDATE items SET llm_score = ?, llm_labels = ?, llm_reason = ?, llm_at = ? "
+            "WHERE id = ?",
+            (
+                float(score or 0),
+                ",".join(str(x) for x in (labels or [])),
+                str(reason or "")[:300],
+                iso(now_utc()),
+                item_id,
+            ),
+        )
+        self.conn.commit()
 
     def delete_item(self, item_id: str, *, tombstone: bool = True) -> bool:
         """删一条：整行搬进 archive（可恢复），并记墓碑（采集器不会再送回来）。"""

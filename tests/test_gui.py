@@ -457,7 +457,8 @@ class GuiTests(unittest.TestCase):
             app.cfg = backup
             app._llm_backup = None
 
-    def test_llm_classify_writes_verdict(self):
+    def test_llm_classify_only_records_result(self):
+        """AI 判定只写 llm_* 字段，不动分数/归属（用户要求「先别执行操作」）。"""
         from unittest import mock
 
         self._enable_llm()
@@ -466,10 +467,15 @@ class GuiTests(unittest.TestCase):
             with mock.patch("fuck_maggot.gui.llm_mod.classify", return_value=fake):
                 res = self.post("/api/llm_classify", {"ids": ["t3"]})
             self.assertTrue(res["ok"], res)
+            self.assertIn("AI 判定", res["message"])
             data = self.get("/api/items?only=all")
             row = next(i for i in data["items"] if i["id"] == "t3")
-            self.assertGreaterEqual(row["score"], 6.0)
-            self.assertIn("顺蛆", row["labels"])
+            self.assertEqual(row["llm_score"], 6.5)
+            self.assertIn("顺蛆", row["llm_labels"])
+            # 规则分数和归属没被改
+            self.assertEqual(row["score"], 0.0)
+            self.assertEqual(row["suggested"], "ignore")
+            self.assertEqual(row["labels"], [])
         finally:
             self._restore_llm()
 

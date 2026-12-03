@@ -279,7 +279,17 @@ class DesktopShell:
 
     # —— 服务 ——
     def start_server(self) -> None:
-        self.httpd = make_server(self.cfg, host="127.0.0.1", port=self.cfg.bridge_port)
+        # ★ token 跨重启复用：界面窗口是 Edge 独立窗口，软件重启后
+        #   旧窗口还在，如果每次换 token，那个窗口点什么都回「token 不对」。
+        token = None
+        try:
+            prev = json.loads(lock_path(self.cfg).read_text(encoding="utf-8"))
+            token = str(prev.get("token") or "") or None
+        except Exception:
+            token = None
+        self.httpd = make_server(
+            self.cfg, host="127.0.0.1", port=self.cfg.bridge_port, token=token
+        )
         app = self.httpd.app  # type: ignore[attr-defined]
         port = self.httpd.server_address[1]
         self.url = f"http://127.0.0.1:{port}/?t={app.token}"

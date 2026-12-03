@@ -275,6 +275,15 @@ def _payload(row, entries, me: str, tz) -> dict:
         "level_rank": level_rank,
         "opinion_only": bool(row["opinion_only"]) and float(row["opinion"] or 0) > 0,
         "locked": bool(row["locked"]) if "locked" in row.keys() else False,
+        # 大模型判定：只展示，不影响分数/归属
+        "llm_score": float(row["llm_score"]) if "llm_score" in row.keys() else 0.0,
+        "llm_labels": [
+            x for x in (row["llm_labels"] or "").split(",") if x
+        ]
+        if "llm_labels" in row.keys()
+        else [],
+        "llm_reason": (row["llm_reason"] or "") if "llm_reason" in row.keys() else "",
+        "llm_at": _fmt(row["llm_at"], tz) if "llm_at" in row.keys() else "",
         "archived": False,
         "restorable": row["status"] in HANDLED_STATUSES,
         "reply_to": ",".join(replies),
@@ -809,34 +818,6 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": False, "message": "先打开开关、填好接口地址 / Key / 模型名再测"}
         return llm_mod.test_connection(self.app.cfg)
 
-    def _verdict_from_llm(self, item_id: str, text: str, got: dict) -> Verdict:
-        cfg = self.app.cfg
-        score = float(got.get("score") or 0)
-        labels = list(got.get("labels") or [])
-        if score >= cfg.rules.min_score_block and labels:
-            suggested = "block"
-        elif score >= cfg.rules.min_score_review or labels:
-            suggested = "review"
-        else:
-            suggested = "ignore"
-        signal = Signal(
-            code="llm",
-            weight=score,
-            detail=got.get("reason") or "大模型判定",
-        )
-        return Verdict(
-            item_id=item_id,
-            score=score,
-            harassment=score,
-            opinion=0.0,
-            signals=[signal],
-            categories=["llm"],
-            labels=labels,
-            suggested=suggested,
-            opinion_only=False,
-            locked=False,
-        )
-
     def _llm_classify(self, ids: list[str]) -> dict:
         llm = self.app.cfg.llm
         if not llm.ready:
@@ -852,16 +833,21 @@ class Handler(BaseHTTPRequestHandler):
                 except llm_mod.LlmError as exc:
                     results.append({"id": item_id, "ok": False, "message": str(exc)})
                     continue
-                store.save_verdict(self._verdict_from_llm(item_id, row["text"] or "", got))
+                # 只记结果，不动分数/状态（用户：判定完先别执行操作）
+                store.save_llm_verdict(
+                    item_id, got.get("score") or 0, got.get("labels") or [], got.get("reason") or ""
+                )
                 results.append({"id": item_id, "ok": True, **got})
         ok = sum(1 for r in results if r["ok"])
         if not results:
             return {"ok": False, "message": "没有要判定的条目"}
         if ok == 0:
             return {"ok": False, "message": results[0].get("message") or "判定失败", "results": results}
+        first = next((r for r in results if r["ok"]), {})
+        labels = "/".join(first.get("labels") or []) or "无标签"
         return {
             "ok": True,
-            "message": f"大模型判定 {ok} 条" + (f"，{len(results) - ok} 条失败" if ok < len(results) else ""),
+            "message": f"AI 判定：{first.get('score', 0):.1f} 分 · {labels}（只看结果，没动条目）",
             "results": results,
         }
 
@@ -905,7 +891,12 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with Store(self.app.cfg.db_path) as store:
                     if store.item(item_id) is not None:
-                        store.save_verdict(self._verdict_from_llm(item_id, text, got))
+                        store.save_llm_verdict(
+                            item_id,
+                            got.get("score") or 0,
+                            got.get("labels") or [],
+                            got.get("reason") or "",
+                        )
                         self.app.llm_done += 1
                         self.app.llm_error = ""
             except Exception as exc:  # noqa: BLE001
@@ -959,6 +950,7 @@ class Handler(BaseHTTPRequestHandler):
         # 举报成功的：记一条处理记录（写「已举报」），再把条目收进「已处理」
         ok_ids = [r["id"] for r in res.get("results", []) if r.get("ok")]
         if ok_ids:
+            archived = 0
             with Store(self.app.cfg.db_path) as store:
                 for item_id in ok_ids:
                     row = rows.get(item_id) or {}
@@ -978,7 +970,14 @@ class Handler(BaseHTTPRequestHandler):
                         url=str(row.get("url") or ""),
                     )
                     store.delete_item(item_id)  # 进「已处理」，可恢复
-            res["collected"] = len(ok_ids)
+                    archived += 1
+            res["collected"] = archived
+            if archived < len(ok_ids):
+                # 极少数情况：举报时库里那条被别人（恢复/清空）动过，归档会落空
+                res["message"] = (
+                    str(res.get("message") or "")
+                    + f"（{len(ok_ids) - archived} 条没归档成功，刷新看看）"
+                )
         if res.get("ok"):
             res["message"] = f"{res['message']}（理由：{label}，已归入已处理）"
         return res
@@ -1831,6 +1830,8 @@ border-color:rgba(229,72,77,.35);color:#ff9ea1}
 .lbl-laobao{color:#93c0ff;border-color:rgba(59,130,246,.5);background:rgba(59,130,246,.1)}
 .lbl-zihen{color:#c9a6ff;border-color:rgba(160,110,240,.5);background:rgba(160,110,240,.1)}
 .lbl-chou{color:#ff9ea1;border-color:rgba(229,72,77,.5);background:rgba(229,72,77,.1)}
+.lbl-llm{color:#c9a6ff;border-color:rgba(160,110,240,.55);background:rgba(160,110,240,.12);
+font-weight:600}
 .lexgroup{margin:14px 0 6px;color:var(--dim);font-size:12px}
 .lexchips{display:flex;gap:6px;flex-wrap:wrap}
 select{background:#1c222b;border:1px solid var(--line);color:var(--ink);
@@ -2158,7 +2159,14 @@ async function api(path, body){
   const opt = body ? {method:"POST", headers:{"content-type":"application/json"},
                       body: JSON.stringify(Object.assign({token:T}, body))} : {};
   const r = await fetch(url, opt);
-  try { return await r.json(); } catch(e){ return {ok:false, message:"HTTP "+r.status}; }
+  let data;
+  try { data = await r.json(); } catch(e){ return {ok:false, message:"HTTP "+r.status}; }
+  // 403 + 「token 不对」= 这个窗口是软件上一次运行时打开的，令牌已经换了
+  if(r.status === 403 && String(data.message||"").includes("token")){
+    data.message = "窗口的登录令牌过期了（软件重启过）：关掉这个窗口，从托盘图标「打开界面」重新打开";
+    toast(data.message, false);
+  }
+  return data;
 }
 
 function toast(msg, ok=true){
@@ -2214,6 +2222,9 @@ function cardHtml(it){
         <span class="score">${it.score.toFixed(1)}</span>
         ${badge(it)}
         ${(it.labels||[]).map(l => `<span class="lbl lbl-${LABEL_KEYS[l]||'x'}">${esc(l)}</span>`).join("")}
+        ${(it.llm_score || (it.llm_labels||[]).length)
+          ? `<span class="lbl lbl-llm" title="大模型判定（只显示，不改条目）：${esc(it.llm_reason||'')}">AI ${Number(it.llm_score||0).toFixed(1)}${(it.llm_labels||[]).length ? " " + esc(it.llm_labels.join("/")) : ""}</span>`
+          : ''}
         ${it.own_thread ? '<span class="badge own">回复你的帖子</span>' : ''}
         ${it.locked ? '<span class="badge locked">不可忽略</span>' : ''}
         ${it.archived ? '<span class="badge ignore">已忽略</span>' : ''}
