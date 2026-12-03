@@ -1254,8 +1254,14 @@ class Handler(BaseHTTPRequestHandler):
     def _ingest(self, payload: dict) -> dict:
         raw_items = payload.get("items")
         if not isinstance(raw_items, list):
+            self._log_ingest(f"ERROR: items 不是数组，类型为 {type(raw_items).__name__}，内容：{str(raw_items)[:200]}")
             return {"ok": False, "message": "items 必须是数组"}
         self._log_ingest(f"收到 {len(raw_items)} 条 · v{payload.get('script_version')} · {payload.get('platform')}")
+        
+        # 验证请求体完整性
+        if not raw_items:
+            self._log_ingest("WARNING: items 数组为空")
+            return {"ok": True, "parsed": 0, "added": 0, "duplicate": 0, "skipped_self": 0, "classified": 0, "block": 0, "review": 0}
 
         me = str(payload.get("me") or "").strip().lstrip("@")
         cfg = self.app.cfg
@@ -1293,14 +1299,18 @@ class Handler(BaseHTTPRequestHandler):
                 if re.fullmatch(r"[A-Za-z0-9_]{1,15}", p_handle or ""):
                     store.add_my_handle(p_handle)
             mine = store.my_handles()
-            for raw in raw_items[:500]:
+            parse_errors = []
+            for i, raw in enumerate(raw_items[:500]):
                 if not isinstance(raw, dict):
+                    parse_errors.append(f"[{i}] 不是dict: {type(raw).__name__}")
                     continue
                 try:
                     item = Item.from_dict(raw)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError) as e:
+                    parse_errors.append(f"[{i}] 解析失败: {e} | keys: {list(raw.keys())[:10]}")
                     continue
                 if not item.text and not item.author.screen_name:
+                    parse_errors.append(f"[{i}] 无正文无作者: id={raw.get('id')}")
                     continue
                 fix_author_from_url(item)
                 # 自己的发言不收（采集器那边也会挡，这里是双保险）
@@ -1319,9 +1329,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.app.ingested += added
                 self.app.last_ingest = time.time()
         # 大模型**不自动判定**（用户要求）：只在卡片上手动点「AI 判定」才跑
-        self._log_ingest(
-            f"  结果：新增 {added} · 重复 {duplicate} · 自己 {skipped_self}"
-        )
+        log_msg = f"  结果：新增 {added} · 重复 {duplicate} · 自己 {skipped_self}"
+        if parse_errors:
+            log_msg += f" · 解析失败 {len(parse_errors)} 条"
+            # 记录前 5 个错误供调试
+            for err in parse_errors[:5]:
+                self._log_ingest(f"    {err}")
+        self._log_ingest(log_msg)
 
         return {
             "ok": True,

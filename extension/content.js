@@ -2543,24 +2543,37 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     if (!batch.length) return 0;
     busy = true;
     try {
+      // 分批发送，单批不超过 100 条，防止请求体过大
+      const toSend = batch.slice(0, 100);
+      const payload = {
+        items: toSend,
+        me: myHandle(),
+        me_profile: myProfile(),
+        page: location.href,
+        // 软件要能看出「页面上跑的到底是哪一版扩展」——
+        // 改了采集逻辑但用户没点 ↻ 重载时，这个字段一眼就能说明问题
+        script_version: SCRIPT_VERSION,
+        platform: PLATFORM,
+      };
+      
+      // 验证数据完整性
+      const json = JSON.stringify(payload);
+      if (!Array.isArray(payload.items) || payload.items.length !== toSend.length) {
+        throw new Error('数据序列化失败：items 数组损坏');
+      }
+      if (json.length > 2097152) { // 2MB 限制
+        throw new Error(`请求体过大 ${json.length} 字节，尝试分批`);
+      }
+      
       const res = await bridge('/api/ingest', {
         method: 'POST',
-        data: JSON.stringify({
-          items: batch.slice(0, 200),
-          me: myHandle(),
-          me_profile: myProfile(),
-          page: location.href,
-          // 软件要能看出「页面上跑的到底是哪一版扩展」——
-          // 改了采集逻辑但用户没点 ↻ 重载时，这个字段一眼就能说明问题
-          script_version: SCRIPT_VERSION,
-          platform: PLATFORM,
-        }),
+        data: json,
       });
       if (res.status !== 200 || !res.data || !res.data.ok) {
         throw new Error(`HTTP ${res.status} ${(res.data && res.data.message) || ''}`);
       }
-      batch.slice(0, 200).forEach((it) => sent.add(it.id));
-      uploaded += Math.min(200, batch.length);
+      toSend.forEach((it) => sent.add(it.id));
+      uploaded += toSend.length;
       lastOkAt = Date.now();
       lastError = '';
       // 软件说还没登录 → 顺手把 cookie 推过去（只试一次，失败就退回手动）
@@ -2568,7 +2581,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         loginPushed = true;
         pushLogin(true);
       }
-      return Math.min(200, batch.length);
+      return toSend.length;
     } catch (err) {
       lastError = err.message || String(err);
       portVerified = false; // 下次先重新探端口（软件可能重启换了端口）
