@@ -1,20 +1,22 @@
 {
   "manifest_version": 3,
   "name": "蛆除打辱 · 推文标记",
-  "version": "2.1.5",
-  "description": "推特 / B站评论区的标记工具：显示危险度和标签，命中词自动脱敏。只读页面，不发写请求。",
+  "version": "2.2.0",
+  "description": "推特 / B站评论区的标记工具：显示危险度和标签，命中词自动脱敏；可选接大模型做判定与回复。",
   "icons": {
     "128": "icon128.png"
   },
   "permissions": [
-    "cookies"
+    "cookies",
+    "storage"
   ],
   "host_permissions": [
     "https://x.com/*",
     "https://twitter.com/*",
     "https://www.bilibili.com/*",
     "https://bilibili.com/*",
-    "https://api.bilibili.com/*"
+    "https://api.bilibili.com/*",
+    "https://*/*"
   ],
   "background": {
     "service_worker": "background.js"

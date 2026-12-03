@@ -1445,6 +1445,7 @@ class Handler(BaseHTTPRequestHandler):
             me_id = store.get_meta("me_id", "")
             nolink = store.count_nolink()
             collector = store.get_meta("collector_version", "")
+            collector_at = store.get_meta("collector_at", "")
         if not me_id:
             me_id = self._read_own_id()
             if me_id:
@@ -1471,6 +1472,12 @@ class Handler(BaseHTTPRequestHandler):
             "real_used": stats["actions_real"],
             "ingested": self.app.ingested,
             "last_ingest": int(time.time() - self.app.last_ingest) if self.app.last_ingest else -1,
+            # 软件重启后内存里的计数会清零，但库里的 collector_at 还在 ——
+            # 界面上「采集器未连接」应该看这个，不然重启一次就误报一次
+            "collector_at": collector_at,
+            "collector_at_local": _fmt(collector_at, _tz(self.app.cfg.timezone))
+            if collector_at
+            else "",
             "collector": collector,
             "bili": self._bili_profile(),
             "llm": self._llm_payload(),
@@ -2305,9 +2312,17 @@ function render(){
 }
 
 function renderStats(s){
+  // 连接状态看「最后上报时间」：内存计数重启会清零，库里的 collector_at 不会
+  const lastAt = s.last_ingest >= 0 ? s.last_ingest : -1;
+  let ago = "";
+  if(lastAt >= 0 && lastAt < 86400){
+    ago = lastAt < 120 ? `${lastAt}s 前` : lastAt < 7200 ? `${Math.round(lastAt/60)} 分钟前` : `${Math.round(lastAt/3600)} 小时前`;
+  }
   const ing = s.ingested
-    ? ` · 采集器 <b>${s.ingested}</b> 条` + (s.last_ingest >= 0 ? `（${s.last_ingest}s 前）` : "")
-    : " · 采集器未连接";
+    ? ` · 采集器 <b>${s.ingested}</b> 条` + (ago ? `（${ago}）` : "")
+    : (s.collector
+        ? ` · 采集器上次上报 <b>${esc(s.collector_at_local || s.collector_at || "")}</b>${ago ? `（${ago}）` : ""}`
+        : " · 采集器未连接");
   // 扩展到底跑的是哪一版：改了采集逻辑但没点 ↻ 重载时，看这个就知道
   const ver = s.collector
     ? ` <span title="页面上跑的扩展版本">v${esc(s.collector)}</span>`

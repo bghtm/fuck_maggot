@@ -149,7 +149,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '2.1.5';
+  const SCRIPT_VERSION = '2.2.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -1180,6 +1180,30 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     .maggot-badge .m-zihen{background:rgba(160,110,240,.10);color:#c9a6ff}
     .maggot-badge .m-fen{background:rgba(245,165,36,.10);color:#ffc466}
     .maggot-badge .m-chou{background:rgba(229,72,77,.10);color:#ff9ea1}
+    .maggot-badge .m-del,.maggot-badge .m-ai,.maggot-badge .m-reply,
+    .maggot-badge .m-airesult{cursor:pointer;padding:0 6px;border-radius:999px;font-weight:600}
+    .maggot-badge .m-del{border:1px solid rgba(229,72,77,.55);color:#ff8f92;background:rgba(229,72,77,.08)}
+    .maggot-badge .m-ai{border:1px solid rgba(160,110,240,.5);color:#c9a6ff;background:rgba(160,110,240,.10)}
+    .maggot-badge .m-reply{border:1px solid rgba(59,130,246,.5);color:#93c0ff;background:rgba(59,130,246,.10)}
+    .maggot-badge .m-airesult{background:rgba(160,110,240,.16);color:#d7c2ff;cursor:default}
+    /* 回复弹层 */
+    .m-composer{position:fixed;z-index:2147483000;right:18px;bottom:18px;width:380px;
+      background:#161a20;color:#e6e8eb;border:1px solid #2b3340;border-radius:14px;
+      box-shadow:0 16px 48px rgba(0,0,0,.55);padding:12px;
+      font:13px/1.6 system-ui,"Segoe UI",sans-serif}
+    .m-composer .m-c-head{display:flex;justify-content:space-between;align-items:center;
+      font-weight:700;margin-bottom:6px}
+    .m-composer .m-c-x{cursor:pointer;color:#8b95a3;padding:0 4px;font-size:16px}
+    .m-composer .m-c-quote{color:#8b95a3;font-size:12px;margin-bottom:8px;
+      white-space:pre-wrap;word-break:break-word}
+    .m-composer .m-c-text{width:100%;box-sizing:border-box;min-height:96px;resize:vertical;
+      background:#0f1319;color:#e6e8eb;border:1px solid #2b3340;border-radius:8px;padding:8px;
+      font:13px/1.6 inherit}
+    .m-composer .m-c-row{display:flex;align-items:center;gap:8px;margin-top:8px}
+    .m-composer .m-chip{padding:3px 12px;border-radius:999px;cursor:pointer;font-weight:600}
+    .m-composer .m-atk{border:1px solid rgba(229,72,77,.55);color:#ff8f92;background:rgba(229,72,77,.10)}
+    .m-composer .m-send{border:1px solid rgba(59,130,246,.55);color:#93c0ff;background:rgba(59,130,246,.12)}
+    .m-composer .m-c-msg{color:#8b95a3;font-size:12px}
     .maggot-mask-row{display:flex;gap:8px;margin:6px 0 0}
     .maggot-mask-btn{font:11px/1.6 system-ui,sans-serif;padding:1px 8px;border-radius:99px;
       border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);
@@ -1226,6 +1250,9 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     "m-fen": "background:rgba(245,165,36,.10);color:#ffc466",
     "m-chou": "background:rgba(229,72,77,.10);color:#ff9ea1",
     "m-del": "cursor:pointer;padding:0 6px;border-radius:999px;border:1px solid rgba(229,72,77,.55);color:#ff8f92;background:rgba(229,72,77,.08);font-weight:500",
+    "m-ai": "cursor:pointer;padding:0 6px;border-radius:999px;border:1px solid rgba(160,110,240,.5);color:#c9a6ff;background:rgba(160,110,240,.10);font-weight:600",
+    "m-reply": "cursor:pointer;padding:0 6px;border-radius:999px;border:1px solid rgba(59,130,246,.5);color:#93c0ff;background:rgba(59,130,246,.10);font-weight:500",
+    "m-airesult": "padding:0 6px;border-radius:999px;background:rgba(160,110,240,.16);color:#d7c2ff;font-weight:600",
   };
 
   function styleBadge(el) {
@@ -1415,6 +1442,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     if (!mount) return;
     const badge = badgeFor(r);
     if (PLATFORM === "bilibili") addDeleteChip(badge, unit);
+    addActionChips(badge, unit);
     if (mount.before) mount.parent.insertBefore(badge, mount.before);
     else mount.parent.appendChild(badge);
     unit.__maggotBadge = badge;
@@ -1480,6 +1508,176 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     });
     badge.appendChild(btn);
     styleBadge(badge);
+  }
+
+  // ———————— AI 判定 / 回复（可选，接大模型）————————
+  let llmCfg = null; // null = 还没读；{} = 没配置
+
+  function loadLlmCfg() {
+    return sendBg({ type: "maggot-llm-config" }).then((res) => {
+      llmCfg = (res && res.config) || {};
+      return llmCfg;
+    });
+  }
+
+  function llmReady() {
+    return !!(llmCfg && llmCfg.enabled && llmCfg.api_key && llmCfg.model && llmCfg.base_url);
+  }
+
+  function addActionChips(badge, unit) {
+    if (!badge) return;
+    if (!badge.querySelector(".m-ai")) {
+      const ai = document.createElement("span");
+      ai.className = "m-chip m-ai";
+      ai.textContent = "AI";
+      ai.title = "用大模型判断这条（设置里先配好模型）";
+      ai.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        aiJudge(unit, badge, ai);
+      });
+      badge.appendChild(ai);
+    }
+    if (!badge.querySelector(".m-reply")) {
+      const rp = document.createElement("span");
+      rp.className = "m-chip m-reply";
+      rp.textContent = "回复";
+      rp.title = "写一句回复（可以让 AI 帮你写）";
+      rp.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openComposer(unit);
+      });
+      badge.appendChild(rp);
+    }
+    styleBadge(badge);
+  }
+
+  async function aiJudge(unit, badge, chip) {
+    if (!llmCfg) await loadLlmCfg();
+    if (!llmReady()) {
+      setNotice("还没配置大模型：点面板上的 ⚙ 填接口地址 / Key / 模型", 6000);
+      return;
+    }
+    const text = textOf(unit).trim();
+    if (!text) return;
+    const old = chip.textContent;
+    chip.textContent = "…";
+    const res = await sendBg({ type: "maggot-llm", action: "classify", text });
+    chip.textContent = old;
+    if (!res || !res.ok) {
+      setNotice("AI 判定失败：" + ((res && res.message) || "未知错误"), 8000);
+      return;
+    }
+    const labels = (res.labels || []).join("/");
+    let out = badge.querySelector(".m-airesult");
+    if (!out) {
+      out = document.createElement("span");
+      out.className = "m-airesult";
+      badge.appendChild(out);
+    }
+    out.textContent = `AI ${Number(res.score || 0).toFixed(1)}${labels ? " " + labels : ""}`;
+    out.title = res.reason || "";
+    styleBadge(badge);
+  }
+
+  // —— 回复弹层 ——
+  let composerEl = null;
+
+  function closeComposer() {
+    if (composerEl && composerEl.parentNode) composerEl.parentNode.removeChild(composerEl);
+    composerEl = null;
+  }
+
+  function openComposer(unit) {
+    closeComposer();
+    const isBili = PLATFORM === "bilibili";
+    const text = textOf(unit).trim();
+    const wrap = document.createElement("div");
+    wrap.className = "m-composer";
+    const head = document.createElement("div");
+    head.className = "m-c-head";
+    head.textContent = isBili ? "回复这条评论" : "回复这条推文";
+    const closeBtn = document.createElement("span");
+    closeBtn.className = "m-c-x";
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", closeComposer);
+    head.appendChild(closeBtn);
+
+    const quote = document.createElement("div");
+    quote.className = "m-c-quote";
+    quote.textContent = text.slice(0, 120);
+
+    const area = document.createElement("textarea");
+    area.className = "m-c-text";
+    area.placeholder = "写点什么…";
+
+    const row = document.createElement("div");
+    row.className = "m-c-row";
+    const atk = document.createElement("span");
+    atk.className = "m-chip m-atk";
+    atk.textContent = "攻击";
+    const send = document.createElement("span");
+    send.className = "m-chip m-send";
+    send.textContent = isBili ? "发送" : "复制并打开";
+    const msg = document.createElement("span");
+    msg.className = "m-c-msg";
+
+    atk.addEventListener("click", async () => {
+      if (!llmCfg) await loadLlmCfg();
+      if (!llmReady()) {
+        msg.textContent = "先配置大模型";
+        return;
+      }
+      msg.textContent = "让 AI 写…";
+      const res = await sendBg({ type: "maggot-llm", action: "attack", text });
+      if (!res || !res.ok) {
+        msg.textContent = "失败：" + ((res && res.message) || "未知");
+        return;
+      }
+      area.value = res.text || "";
+      msg.textContent = "已生成，可改";
+    });
+
+    send.addEventListener("click", async () => {
+      const content = area.value.trim();
+      if (!content) {
+        msg.textContent = "内容是空的";
+        return;
+      }
+      if (!isBili) {
+        // 推特：复制 + 打开推文（和软件里一致）
+        const url = statusOf(unit).url;
+        try {
+          await navigator.clipboard.writeText(content);
+          msg.textContent = "已复制，去回复框 Ctrl+V";
+        } catch (e) {
+          msg.textContent = "复制失败（浏览器不让），请手动选中";
+        }
+        if (url) window.open(url, "_blank");
+        return;
+      }
+      const d = biliData(unit);
+      if (!d) {
+        msg.textContent = "拿不到这条的评论 id";
+        return;
+      }
+      msg.textContent = "发送中…";
+      const res = await sendBg({
+        type: "maggot-bili-reply",
+        rpid: d.rpid,
+        oid: d.oid,
+        text: content,
+      });
+      msg.textContent = (res && res.message) || (res && res.ok ? "已发送" : "失败");
+      if (res && res.ok) setTimeout(closeComposer, 900);
+    });
+
+    row.append(atk, send, msg);
+    wrap.append(head, quote, area, row);
+    document.body.appendChild(wrap);
+    composerEl = wrap;
+    setTimeout(() => area.focus(), 60);
   }
 
   async function deleteReplyFlow(card, badge) {
@@ -2374,6 +2572,96 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     );
     body.append(button('同步登录状态到软件', () => pushLogin(false)));
     body.append(autoRow);
+
+    // —— 大模型（可选）：和软件里的配置项一致 ——
+    const llmBox = document.createElement('div');
+    llmBox.style.margin = '8px 0';
+    const llmHead = document.createElement('div');
+    llmHead.style.cssText = 'display:flex;align-items:center;gap:6px;font-weight:600;margin-bottom:4px';
+    const llmTitle = document.createElement('span');
+    llmTitle.textContent = '大模型（AI 判定 / 攻击）';
+    const llmState = document.createElement('span');
+    llmState.style.cssText = 'font-weight:400;opacity:.6';
+    llmHead.append(llmTitle, llmState);
+
+    const mk = (ph, type) => {
+      const i = document.createElement('input');
+      i.placeholder = ph;
+      i.type = type || 'text';
+      i.style.cssText =
+        'width:100%;box-sizing:border-box;margin:2px 0;padding:4px 6px;border-radius:6px;' +
+        'border:1px solid #2b3340;background:#0f1319;color:#e6e8eb;font:12px/1.5 inherit';
+      return i;
+    };
+    const inBase = mk('接口地址，填到 /v1，如 https://api.deepseek.com/v1');
+    const inKey = mk('API Key', 'password');
+    const inModel = mk('模型名，如 deepseek-flash');
+    const modelList = document.createElement('datalist');
+    modelList.id = 'maggot-llm-models';
+    inModel.setAttribute('list', modelList.id);
+    const llmRow = document.createElement('div');
+    llmRow.style.cssText = 'display:flex;gap:6px;align-items:center;margin-top:2px';
+    const llmToggle = document.createElement('label');
+    llmToggle.style.cssText = 'display:flex;align-items:center;gap:4px;font-size:12px;opacity:.85';
+    const llmBoxInput = document.createElement('input');
+    llmBoxInput.type = 'checkbox';
+    const llmToggleText = document.createElement('span');
+    llmToggleText.textContent = '启用';
+    llmToggle.append(llmBoxInput, llmToggleText);
+
+    function fillLlmForm(cfg) {
+      const c = cfg || {};
+      inBase.value = c.base_url || '';
+      inKey.value = c.api_key || '';
+      inModel.value = c.model || '';
+      llmBoxInput.checked = !!c.enabled;
+      llmState.textContent = llmReady() ? '' : '（未配置）';
+    }
+
+    async function saveLlm() {
+      const cfg = {
+        enabled: llmBoxInput.checked,
+        base_url: inBase.value.trim().replace(/\/+$/, ''),
+        api_key: inKey.value.trim(),
+        model: inModel.value.trim(),
+      };
+      await sendBg({ type: 'maggot-llm-config', config: cfg });
+      llmCfg = cfg;
+      llmState.textContent = llmReady() ? '' : '（未配置）';
+      setNotice('大模型配置已保存');
+    }
+
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display:flex;gap:6px;margin-top:4px';
+    const getModels = button('获取模型', async () => {
+      getModels.textContent = '…';
+      const res = await sendBg({
+        type: 'maggot-llm',
+        action: 'models',
+        base: inBase.value.trim(),
+        api_key: inKey.value.trim() || undefined,
+      });
+      getModels.textContent = '获取模型';
+      if (!res || !res.ok) {
+        setNotice('取模型失败：' + ((res && res.message) || '未知'), 7000);
+        return;
+      }
+      modelList.innerHTML = '';
+      (res.models || []).forEach((m) => {
+        const o = document.createElement('option');
+        o.value = m;
+        modelList.appendChild(o);
+      });
+      if (!inModel.value && res.models && res.models.length) inModel.value = res.models[0];
+      setNotice(`取到 ${res.models.length} 个模型，下拉里选`);
+    });
+    const saveBtn = button('保存', saveLlm);
+    btnRow.append(getModels, saveBtn);
+
+    llmBox.append(llmHead, inBase, inKey, inModel, modelList, llmToggle, btnRow);
+    body.append(llmBox);
+    loadLlmCfg().then(fillLlmForm);
+
     body.append(button('设置端口 / 口令', askSettings));
     body.append(button('复制全部（备用）', copyAll));
     body.append(button('清空本地缓存', clearAll, { color: '#f4212e' }));
