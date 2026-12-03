@@ -1,8 +1,12 @@
 """X（推特）回复流程的自测页：结构照抄 x.com 的 inline 回复框。
 
 真实站点靠 graphql 和历史记录，没法脱机跑；这里只复刻**回复这一条链路**
-需要的 DOM：article + tweetText + reply 按钮 + 点开后挂出来的
-tweetTextarea_0 / tweetButtonInline（只有收到 input/paste 才变可点）。
+需要的 DOM：
+  · article[data-testid=tweet] + [data-testid=reply]（就是卡片下面那个气泡）
+  · 点开后挂出 [data-testid=tweetTextarea_0] > [contenteditable]
+  · [data-testid=tweetButtonInline]，**只有收到 paste/input 才可点**
+第二篇推文的回复框是**一开始就开着的** —— 用来验证「不要再去点 reply」
+（真站上再点一次会把已经开着的框收起来）。
 """
 
 X_MOCK = r"""<!doctype html>
@@ -17,7 +21,8 @@ X_MOCK = r"""<!doctype html>
   .send{display:inline-block;margin-top:6px;padding:4px 14px;border-radius:999px;background:#1d9bf0;color:#fff;cursor:pointer}
   .send[aria-disabled="true"]{opacity:.5;cursor:not-allowed}
 </style></head><body>
-<article data-testid="tweet" role="article">
+
+<article data-testid="tweet" role="article" data-n="1">
   <div><b>someone</b> <a href="/someone/status/1900000000000000001">2h</a></div>
   <div data-testid="tweetText" lang="zh" dir="auto">跨性别女性不是女性这种话也有人信</div>
   <div>
@@ -26,11 +31,21 @@ X_MOCK = r"""<!doctype html>
   </div>
 </article>
 
+<article data-testid="tweet" role="article" data-n="2">
+  <div><b>another</b> <a href="/another/status/1900000000000000002">3h</a></div>
+  <div data-testid="tweetText" lang="zh" dir="auto">第二条推文，回复框一开始就是开着的</div>
+  <div>
+    <span class="act" data-testid="reply" role="button">回复</span>
+  </div>
+</article>
+
 <script>
   window.__sent = null;
-  var article = document.querySelector('article[data-testid="tweet"]');
-  article.querySelector('[data-testid="reply"]').addEventListener('click', function () {
-    if (article.querySelector('.box')) return;   // 已经打开了
+  window.__sent2 = null;
+  window.__replyClicks = 0;
+
+  function mount(article, onSend) {
+    if (article.querySelector('.box')) return article;
     var box = document.createElement('div');
     box.className = 'box';
     box.innerHTML =
@@ -42,23 +57,35 @@ X_MOCK = r"""<!doctype html>
     var ed = box.querySelector('.ed');
     var btn = box.querySelector('[data-testid="tweetButtonInline"]');
     function sync() {
-      var has = (ed.textContent || '').trim().length > 0;
-      btn.setAttribute('aria-disabled', has ? 'false' : 'true');
+      btn.setAttribute('aria-disabled', (ed.textContent || '').trim().length > 0 ? 'false' : 'true');
     }
     ed.addEventListener('input', sync);
     ed.addEventListener('paste', function (e) {
       e.preventDefault();
-      var text = (e.clipboardData || window.clipboardData).getData('text/plain');
-      ed.textContent = text;
+      ed.textContent = (e.clipboardData || window.clipboardData).getData('text/plain');
       sync();
     });
+    ed.addEventListener('keyup', sync);
     btn.addEventListener('click', function () {
       if (btn.getAttribute('aria-disabled') === 'true') return;
-      window.__sent = ed.textContent;
+      onSend(ed.textContent);
       box.remove();
     });
-    ed.focus();
+    return article;
+  }
+
+  [].forEach.call(document.querySelectorAll('article[data-testid="tweet"]'), function (article) {
+    var n = article.getAttribute('data-n');
+    article.querySelector('[data-testid="reply"]').addEventListener('click', function () {
+      window.__replyClicks += 1;
+      mount(article, n === '1' ? function (t) { window.__sent = t; }
+                               : function (t) { window.__sent2 = t; });
+    });
   });
+
+  // 第二篇：一开始就开着（模拟用户已经点开回复框）
+  var second = document.querySelector('article[data-n="2"]');
+  mount(second, function (t) { window.__sent2 = t; });
 </script>
 </body></html>
 """

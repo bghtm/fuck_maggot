@@ -2,10 +2,11 @@
 
     python tools/verify_x_reply.py
 
-检查三件事：
-  1. 卡片上画出了「回复」按钮（胶囊后面那个）
-  2. 点它弹出的编辑框能定位到页面的回复框并把字填进去
-  3. 点「发送」真的点到了页面的发送按钮（页面记录 window.__sent）
+检查：
+  1. 卡片上画出了「回复」按钮，弹层主按钮写着「发送」
+  2. 第一条推文：点回复 → 挂出编辑框 → 粘贴 → 点发送（页面记录到文字）
+  3. 第二条推文：回复框本来就开着 → **不应该再点 reply**（真站会把框收起来）
+     → 直接用它 → 粘贴 → 发送
 
 退出码 0 = 全绿。
 """
@@ -26,7 +27,36 @@ import http.server  # noqa: E402
 import cdp  # noqa: E402
 from x_mock import X_MOCK  # noqa: E402
 
-TEXT = "你这话逻辑不通，先把数据摆出来"
+TEXT1 = "你这话逻辑不通，先把数据摆出来"
+TEXT2 = "第二条也验一遍粘贴"
+
+
+def chip_click(page, index: int) -> None:
+    page.eval(
+        "document.querySelectorAll('.maggot-badge .m-reply')[%d].click()" % index
+    )
+
+
+def fill(page, text: str) -> None:
+    time.sleep(0.6)
+    page.eval(
+        "document.querySelector('.m-composer .m-c-text').value = "
+        + json.dumps(text, ensure_ascii=False)
+    )
+
+
+def send(page) -> None:
+    page.eval("document.querySelector('.m-composer .m-send').click()")
+
+
+def wait_value(page, expr: str, seconds: float = 12.0):
+    end = time.time() + seconds
+    while time.time() < end:
+        value = page.eval(expr)
+        if value:
+            return value
+        time.sleep(0.3)
+    return None
 
 
 def main() -> int:
@@ -52,7 +82,7 @@ def main() -> int:
 
     try:
         with cdp.Browser(
-            port=9342,
+            port=9343,
             extra_args=[
                 "--host-resolver-rules=MAP x.com 127.0.0.1",
                 "--no-proxy-server",
@@ -62,37 +92,46 @@ def main() -> int:
             page.call("Page.enable")
             page.inject(content_js)
             page.goto(f"http://x.com:{port}/home")
-            # boot() 要先探端口（8765/8766…），等够
-            has_chip = False
-            for _ in range(60):
+
+            chips = 0
+            for _ in range(80):
                 time.sleep(0.5)
-                has_chip = bool(page.eval("!!document.querySelector('.maggot-badge .m-reply')"))
-                if has_chip:
+                chips = int(page.eval("document.querySelectorAll('.maggot-badge .m-reply').length") or 0)
+                if chips >= 2:
                     break
-            if not has_chip:
-                failures.append("卡片上没有「回复」按钮")
+            if chips < 2:
+                failures.append(f"卡片上只有 {chips} 个「回复」按钮")
             else:
-                page.eval("document.querySelector('.maggot-badge .m-reply').click()")
-                time.sleep(0.8)
-                page.eval(
-                    "document.querySelector('.m-composer .m-c-text').value = "
-                    + json.dumps(TEXT, ensure_ascii=False)
-                )
-                btn_text = page.eval("document.querySelector('.m-composer .m-send').textContent")
-                if btn_text != "发送":
-                    failures.append(f"按钮文案不是「发送」而是「{btn_text}」")
-                page.eval("document.querySelector('.m-composer .m-send').click()")
-                sent = None
-                for _ in range(30):
-                    time.sleep(0.3)
-                    sent = page.eval("window.__sent")
-                    if sent:
-                        break
+                # —— 第一条：点回复 → 粘贴 → 发送 ——
+                chip_click(page, 0)
+                fill(page, TEXT1)
+                label = page.eval("document.querySelector('.m-composer .m-send').textContent")
+                if label != "发送":
+                    failures.append(f"按钮文案不是「发送」而是「{label}」")
+                send(page)
+                sent = wait_value(page, "window.__sent")
                 if not sent:
                     msg = page.eval("(document.querySelector('.m-c-msg')||{}).textContent || ''")
-                    failures.append(f"没点到发送按钮（弹层提示：{msg}）")
-                elif TEXT not in sent:
-                    failures.append(f"填进去的文字不对：{sent!r}")
+                    failures.append(f"第一条没发出去（提示：{msg}）")
+                elif TEXT1 not in sent:
+                    failures.append(f"第一条文字不对：{sent!r}")
+
+                clicks_before = int(page.eval("window.__replyClicks") or 0)
+                # —— 第二条：回复框已开着 ——
+                page.eval("document.querySelectorAll('.maggot-badge .m-reply')[1].click()")
+                fill(page, TEXT2)
+                send(page)
+                sent2 = wait_value(page, "window.__sent2")
+                clicks_after = int(page.eval("window.__replyClicks") or 0)
+                if not sent2:
+                    msg = page.eval("(document.querySelector('.m-c-msg')||{}).textContent || ''")
+                    failures.append(f"第二条没发出去（提示：{msg}）")
+                elif TEXT2 not in sent2:
+                    failures.append(f"第二条文字不对：{sent2!r}")
+                if clicks_after != clicks_before:
+                    failures.append(
+                        f"第二条回复框已经开着，却又点了 reply（点击次数 {clicks_before}→{clicks_after}）"
+                    )
     finally:
         server.shutdown()
 
@@ -101,7 +140,7 @@ def main() -> int:
         for f in failures:
             print("  ✗", f)
         return 1
-    print("X 回复全流程 OK：定位回复框 → 粘贴 → 点发送")
+    print("X 回复全流程 OK：点开回复框 → 粘贴 → 点发送；已开着的框不会再点一次")
     return 0
 
 
