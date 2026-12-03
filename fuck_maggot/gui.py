@@ -717,6 +717,10 @@ class Handler(BaseHTTPRequestHandler):
                             deleted += 1
                 return self._json({"ok": True, "message": f"已删除 {deleted} 条"})
             return self._json(self._wrap(lambda: start_batch(self.app, action, ids, live, confirm)))
+        if parsed.path == "/api/llm_models":
+            base = str(payload.get("base_url") or "").strip()
+            key = str(payload.get("api_key") or "").strip()
+            return self._json(self._llm_models(base, key))
         if parsed.path == "/api/llm_test":
             return self._json(self._wrap(lambda: self._llm_test()))
         if parsed.path == "/api/llm_config":
@@ -781,14 +785,24 @@ class Handler(BaseHTTPRequestHandler):
         if payload.get("clear_key"):
             values["api_key"] = ""
         if "base_url" in values:
-            base = str(values["base_url"]).strip().rstrip("/")
-            # 常见手误：DeepSeek 只填到域名。官方两种都接受，但为了一致补上 /v1
-            if base and re.fullmatch(r"https?://[^/]+", base) and "api.deepseek.com" in base:
-                base = base + "/v1"
-            values["base_url"] = base
+            values["base_url"] = llm_mod.normalize_base(str(values["base_url"]))
         llm_mod.save_config(self.app.cfg.root, values)
         self.app.cfg = load_config(self.app.cfg.root)
         return {"ok": True, "message": "大模型配置已保存", "llm": self._llm_payload()}
+
+    def _llm_models(self, base_url: str, api_key: str) -> dict:
+        """拉模型列表（未保存也能拉：把界面里刚填的值传进来）。"""
+        try:
+            models = llm_mod.list_models(self.app.cfg, base_url, api_key)
+        except llm_mod.LlmError as exc:
+            return {"ok": False, "message": str(exc), "models": []}
+        current = self.app.cfg.llm.model
+        return {
+            "ok": True,
+            "models": models,
+            "current": current,
+            "message": f"取到 {len(models)} 个模型",
+        }
 
     def _llm_test(self) -> dict:
         if not self.app.cfg.llm.ready:
@@ -1986,8 +2000,12 @@ font-size:11px;margin-left:4px}
     <input id="llmBase" class="setup-in line" placeholder="https://api.deepseek.com/v1">
     <p class="evid" style="margin:9px 0 2px">API Key</p>
     <input id="llmKey" class="setup-in line" type="password" placeholder="sk-…（留空=不改）">
-    <p class="evid" style="margin:9px 0 2px">模型名</p>
-    <input id="llmModel" class="setup-in line" placeholder="deepseek-chat">
+    <p class="evid" style="margin:9px 0 2px">模型名（填完地址和 Key 会自动拉列表，也能手打）</p>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input id="llmModel" class="setup-in line" list="llmModelList" placeholder="deepseek-chat" style="flex:1">
+      <button id="llmModels" style="white-space:nowrap">获取模型</button>
+    </div>
+    <datalist id="llmModelList"></datalist>
     <p class="evid" style="margin:9px 0 2px">每次采集最多自动判几条（0 = 只手动）</p>
     <input id="llmAuto" class="setup-in line" type="number" min="0" max="200" value="20">
     <div class="qacts"><button id="llmSave" class="b-open">保存大模型配置</button>
@@ -2786,12 +2804,36 @@ async function fillLlmForm(){
     ? "已保存（留空=不改）"
     : "sk-…（还没设置）";
   el("llmMsg").textContent = llmState.ready ? "已就绪" : "还没配置好";
+  modelsLoaded = false;
+  el("llmModelList").innerHTML = "";
 }
 el("llmTest").addEventListener("click", async ()=>{
   el("llmMsg").textContent = "测试中…（真的发一次请求）";
   const r = await api("/api/llm_test", {});
   el("llmMsg").textContent = r.message || (r.ok ? "连接正常" : "失败");
 });
+
+// 拉模型列表：填完地址 + Key 自动拉一次，也能点「获取模型」
+let modelsLoaded = false;
+async function fetchModels(force){
+  const base = el("llmBase").value.trim();
+  const key = el("llmKey").value.trim();
+  if(!base){ if(force) el("llmMsg").textContent = "先填接口地址"; return; }
+  if(!key && !llmState.has_key){ if(force) el("llmMsg").textContent = "先填 API Key"; return; }
+  if(modelsLoaded && !force) return;
+  el("llmMsg").textContent = "拉模型列表…";
+  const r = await api("/api/llm_models", {base_url: base, api_key: key});
+  if(!r.ok){ el("llmMsg").textContent = r.message || "拉取失败"; return; }
+  const list = el("llmModelList");
+  list.innerHTML = (r.models || []).map(m => `<option value="${esc(m)}"></option>`).join("");
+  modelsLoaded = true;
+  const cur = el("llmModel").value.trim();
+  if(!cur && r.models && r.models.length) el("llmModel").value = r.models[0];
+  el("llmMsg").textContent = `取到 ${r.models.length} 个模型，下拉里选一个（也能手打）`;
+}
+el("llmModels").addEventListener("click", ()=> fetchModels(true));
+el("llmBase").addEventListener("blur", ()=> fetchModels(false));
+el("llmKey").addEventListener("blur", ()=> fetchModels(false));
 el("llmSave").addEventListener("click", async ()=>{
   const body = {
     enabled: el("llmEnabled").checked,

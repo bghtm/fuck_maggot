@@ -413,6 +413,20 @@ class GuiTests(unittest.TestCase):
         # 关掉并清 key，别影响后面别的用例
         self.post("/api/llm_config", {"enabled": False, "clear_key": True})
 
+    def test_llm_models_endpoint(self):
+        from unittest import mock
+
+        with mock.patch(
+            "fuck_maggot.gui.llm_mod.list_models",
+            return_value=["deepseek-chat", "deepseek-reasoner"],
+        ):
+            res = self.post(
+                "/api/llm_models", {"base_url": "https://example.com/v1", "api_key": "sk-x"}
+            )
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["models"], ["deepseek-chat", "deepseek-reasoner"])
+        self.assertIn("2 个模型", res["message"])
+
     def test_llm_deepseek_domain_gets_v1(self):
         """只填到域名时自动补 /v1，少一个坑。"""
         res = self.post(

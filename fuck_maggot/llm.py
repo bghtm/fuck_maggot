@@ -54,6 +54,72 @@ def _endpoint(base_url: str) -> str:
     return url + "/chat/completions"
 
 
+def normalize_base(base: str) -> str:
+    """常见手误：DeepSeek 只填到域名。官方两种都接受，统一补成 /v1。"""
+    url = (base or "").strip().rstrip("/")
+    if url and re.fullmatch(r"https?://[^/]+", url) and "api.deepseek.com" in url:
+        return url + "/v1"
+    return url
+
+
+def _get_json(url: str, api_key: str, timeout: float = 20.0) -> dict:
+    """GET 一个 JSON 接口，错误一律翻译成人话。"""
+    req = urllib.request.Request(
+        url,
+        headers={"authorization": f"Bearer {api_key}", "user-agent": UA, "accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read().decode("utf-8", "replace")
+            status = resp.status
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "replace")[:200]
+        hint = ""
+        if exc.code in (401, 403):
+            hint = "（API Key 不对或没权限）"
+        elif exc.code == 404:
+            hint = "（接口地址不对：通常要填到 /v1 为止）"
+        raise LlmError(f"HTTP {exc.code}{hint}") from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise LlmError(f"连不上：{exc}") from exc
+    if not (body or "").strip():
+        raise LlmError(f"接口返回空内容（HTTP {status}）")
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        head = re.sub(r"\s+", " ", body)[:120]
+        raise LlmError(f"返回的不是 JSON（HTTP {status}）：{head}") from None
+    return data if isinstance(data, dict) else {}
+
+
+def list_models(cfg, base_url: str = "", api_key: str = "") -> list[str]:
+    """GET {base}/models —— 让界面把模型名做成下拉，别让人手打错。"""
+    llm = cfg.llm
+    base = normalize_base(base_url or llm.base_url)
+    key = (api_key or llm.api_key or "").strip()
+    if not base:
+        raise LlmError("先填接口地址")
+    if not key:
+        raise LlmError("先填 API Key（拉模型列表要鉴权）")
+    data = _get_json(base + "/models", key, timeout=min(20.0, llm.timeout))
+    rows = data.get("data")
+    if not isinstance(rows, list):
+        rows = data.get("models") if isinstance(data.get("models"), list) else []
+    ids: list[str] = []
+    for row in rows:
+        if isinstance(row, dict):
+            mid = row.get("id") or row.get("name") or row.get("model")
+            if mid:
+                ids.append(str(mid))
+        elif isinstance(row, str):
+            ids.append(row)
+    ids = sorted({x for x in ids if x})
+    if not ids:
+        raise LlmError("接口没返回任何模型（有些服务不支持 /models，可以直接手填模型名）")
+    return ids
+
+
 def chat(cfg, messages: list[dict], *, temperature: float | None = None,
          max_tokens: int | None = None) -> str:
     llm = cfg.llm
@@ -82,19 +148,34 @@ def chat(cfg, messages: list[dict], *, temperature: float | None = None,
             status = resp.status
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")[:300]
+        # 先把服务端自己的错误话说出来 —— 中转站常见的是
+        # "upstream service error"，那跟地址无关，是模型在那边不可用
+        upstream_msg = ""
+        try:
+            info = json.loads(body)
+            err = info.get("error")
+            upstream_msg = str(
+                (err.get("message") if isinstance(err, dict) else err)
+                or info.get("message")
+                or ""
+            )
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            upstream_msg = ""
+        looks_html = "<html" in body[:120].lower() or "<!doctype" in body[:120].lower()
         hint = ""
-        if exc.code in (401, 403):
+        if upstream_msg and re.search(
+            r"upstream|model|模型|unavailable|not\s*found|no\s*such", upstream_msg, re.I
+        ):
+            hint = "（这个模型在当前服务上不可用，换个模型试试）"
+        elif exc.code in (401, 403):
             hint = "（API Key 不对或没权限）"
-        elif exc.code == 404:
+        elif exc.code in (404, 405):
             hint = "（接口地址不对：通常要填到 /v1 为止，比如 https://api.deepseek.com/v1）"
-        elif exc.code == 405:
-            hint = "（接口地址不对：这不是 chat 接口，通常要填到 /v1 为止）"
         elif exc.code == 429:
             hint = "（限流或余额不足）"
-        looks_html = "<html" in body[:120].lower() or "<!doctype" in body[:120].lower()
-        if looks_html and not hint:
+        elif looks_html:
             hint = "（返回的是网页，不是接口：地址多半不对）"
-        snippet = "" if looks_html else body
+        snippet = upstream_msg[:160] or ("" if looks_html else body[:160])
         raise LlmError(f"HTTP {exc.code}{hint} {snippet}".strip()) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
         raise LlmError(f"连不上大模型：{exc}") from exc
