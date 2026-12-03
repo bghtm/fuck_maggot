@@ -1257,11 +1257,10 @@ class Handler(BaseHTTPRequestHandler):
             self._log_ingest(f"ERROR: items 不是数组，类型为 {type(raw_items).__name__}，内容：{str(raw_items)[:200]}")
             return {"ok": False, "message": "items 必须是数组"}
         self._log_ingest(f"收到 {len(raw_items)} 条 · v{payload.get('script_version')} · {payload.get('platform')}")
-        
-        # 验证请求体完整性
+        # 空批次也要继续往下走：采集器可能只来推「我是谁 / 我的头像」，
+        # 一条内容都没有（登录状态同步就是这样）。所以这里只记日志、不提前返回。
         if not raw_items:
-            self._log_ingest("WARNING: items 数组为空")
-            return {"ok": True, "parsed": 0, "added": 0, "duplicate": 0, "skipped_self": 0, "classified": 0, "block": 0, "review": 0}
+            self._log_ingest("  （空批次：只更新登录状态）")
 
         me = str(payload.get("me") or "").strip().lstrip("@")
         cfg = self.app.cfg
