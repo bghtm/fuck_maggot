@@ -514,6 +514,37 @@ class GuiTests(unittest.TestCase):
         finally:
             self._restore_llm()
 
+    def test_x_reply_copies_and_opens(self):
+        """推特没有发送接口：复制文本 + 打开推文。"""
+        with Store(self.cfg.db_path) as store:
+            store.add_item(
+                Item(
+                    id="1900000000000000777",
+                    text="来看看这个",
+                    url="https://x.com/someone/status/1900000000000000777",
+                    author=Author(id="u9", screen_name="someone"),
+                )
+            )
+        from unittest import mock
+
+        with mock.patch("fuck_maggot.gui.copy_text", return_value=True) as copied, mock.patch(
+            "fuck_maggot.gui.Handler._open_url",
+            return_value={"ok": True, "message": "已用系统浏览器打开"},
+        ):
+            res = self.post(
+                "/api/bili_reply",
+                {"item_id": "1900000000000000777", "content": "你这话没道理"},
+            )
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(res.get("opened"))
+        self.assertIn("Ctrl+V", res["message"])
+        copied.assert_called_once_with("你这话没道理")
+        # 推特不会写「已回复」的动作记录（那是 B 站真发送才写的）
+        log = self.get("/api/actions")
+        self.assertFalse(
+            [x for x in log["items"] if x.get("tweet_id") == "1900000000000000777"]
+        )
+
     def test_bili_reply_records_action(self):
         from unittest import mock
 

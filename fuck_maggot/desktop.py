@@ -103,27 +103,10 @@ def fatal(message: str) -> None:
 
 
 def copy_text(text: str) -> bool:
-    """写进剪贴板（CF_UNICODETEXT），中文不会乱码。"""
-    CF_UNICODETEXT, GMEM_MOVEABLE = 13, 0x0002
-    kernel32.GlobalAlloc.restype = ctypes.c_void_p
-    kernel32.GlobalLock.restype = ctypes.c_void_p
-    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
-    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
-    user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
-    if not user32.OpenClipboard(None):
-        return False
-    try:
-        user32.EmptyClipboard()
-        data = text.encode("utf-16-le") + b"\x00\x00"
-        handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-        if not handle:
-            return False
-        pointer = kernel32.GlobalLock(handle)
-        ctypes.memmove(pointer, data, len(data))
-        kernel32.GlobalUnlock(handle)
-        return bool(user32.SetClipboardData(CF_UNICODETEXT, handle))
-    finally:
-        user32.CloseClipboard()
+    """写进剪贴板（实现放在 clipboard 模块，gui 也要用）。"""
+    from .clipboard import copy_text as _copy
+
+    return _copy(text)
 
 
 def find_browser() -> str | None:

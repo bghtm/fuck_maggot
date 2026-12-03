@@ -33,6 +33,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .act import ActionRefused, Executor
 from .classify import Classifier, Signal, Verdict
+from .clipboard import copy_text
 from .config import Config, load_config
 from .cookies import load_cookies, missing_for, missing_required, parse_cookie_text, save_cookies
 from .http import AuthError, XError, Session
@@ -743,7 +744,7 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/bili_reply":
             item_id = str(payload.get("item_id") or "")
             content = str(payload.get("content") or "").strip()
-            return self._json(self._wrap(lambda: self._bili_reply(item_id, content)))
+            return self._json(self._wrap(lambda: self._reply(item_id, content)))
         if parsed.path == "/api/bili_report":
             ids = [str(i) for i in (payload.get("ids") or []) if i]
             reason = int(payload.get("reason") or 4)
@@ -903,15 +904,39 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001
                 self.app.llm_error = str(exc)[:200]
 
-    # —— 回复 B 站评论 ——
-    def _bili_reply(self, item_id: str, content: str) -> dict:
+    # —— 回复：B 站直接发；推特走「复制 + 打开推文页」——
+    def _reply(self, item_id: str, content: str) -> dict:
         if not content:
             return {"ok": False, "message": "内容是空的"}
         with Store(self.app.cfg.db_path) as store:
             row = store.item(item_id)
-        if row is None or (row["platform"] or "x") != "bilibili":
-            return {"ok": False, "message": "只能回复 B 站评论"}
-        res = bili.reply_to(self.app.cfg, row["id"], row["url"] or "", content)
+        if row is None:
+            return {"ok": False, "message": "这条不见了（可能已经处理过）"}
+        platform = row["platform"] or "x"
+        url = row["url"] or ""
+        if platform != "bilibili":
+            # 推特没有稳定可用的回复接口（要靠 graphql 的 queryId，随时会变），
+            # 所以退一步：把写好的话复制到剪贴板 + 打开推文，你粘贴发送。
+            if not url:
+                return {"ok": False, "message": "这条没有推文链接"}
+            copied = copy_text(content)
+            opened = self._open_url({"url": url})
+            if not opened.get("ok"):
+                return {
+                    "ok": copied,
+                    "message": (
+                        ("已复制到剪贴板，但打不开推文：" if copied else "打不开推文：")
+                        + str(opened.get("message") or "")
+                    ),
+                }
+            return {
+                "ok": copied,
+                "copied": copied,
+                "opened": True,
+                "message": "已复制到剪贴板并打开推文 —— 在回复框里 Ctrl+V 再发送",
+            }
+
+        res = bili.reply_to(self.app.cfg, row["id"], url, content)
         if res.get("ok"):
             with Store(self.app.cfg.db_path) as store:
                 store.record_action(
@@ -927,7 +952,7 @@ class Handler(BaseHTTPRequestHandler):
                     labels=str(row["labels"] or ""),
                     reason="已回复",
                     text=str(row["text"] or ""),
-                    url=str(row["url"] or ""),
+                    url=url,
                 )
         return res
 
@@ -2029,7 +2054,8 @@ font-size:11px;margin-left:4px}
     <button id="replySend" class="b-open">发送</button>
     <span class="evid" id="replyMsg" style="margin:0 0 0 8px"></span>
   </div>
-  <p class="evid">「攻击」= 让大模型按提示词写一句刻薄回复（会覆盖编辑框）；「发送」= 真的以你的账号回复到 B 站。</p>
+  <p class="evid">「攻击」= 让大模型按提示词写一句刻薄回复（会覆盖编辑框）。
+  <span id="replyHint">B 站会直接以你的账号回复；推特只复制文字并打开原推。</span></p>
 </div></div>
 
 <div class="modal" id="auditModal"><div class="sheet" style="width:min(1080px,100%)">
@@ -2250,7 +2276,7 @@ function cardHtml(it){
         ${authorUrl ? '<button data-act="author">作者</button>' : ''}
         ${it.own_thread && url ? '<button class="b-hide" data-act="hide">隐藏</button>' : ''}
         ${url ? '<button class="b-open" data-act="report">举报</button>' : ''}
-        ${it.platform === "bilibili" ? '<button class="b-open" data-act="reply">回复</button>' : ''}
+        ${url ? '<button class="b-open" data-act="reply">回复</button>' : ''}
         <button data-act="llm" class="b-open" title="用大模型判断这条是否违规">AI 判定</button>
         ${it.platform === "bilibili" ? '<button class="b-del" data-act="bili-del" title="删掉 B 站上的这条评论（要 B 站 cookie）">删除</button>' : ''}
         ${it.restorable
@@ -2886,14 +2912,20 @@ el("setupSave").addEventListener("click", async ()=>{
     setTimeout(()=>{ el("setupModal").classList.remove("on"); load(); }, 700);
   }
 });
-// —— 回复（B 站）——
+// —— 回复 ——
 let replyId = "";
 function openReply(id){
   const it = items.find(x => x.id === id) || {};
   replyId = id;
+  const isBili = (it.platform || "x") === "bilibili";
   el("replyTarget").textContent = `原评论：${it.text || ""}`;
   el("replyText").value = "";
   el("replyMsg").textContent = "";
+  // 推特没有直接发送的接口 → 主按钮改成「复制并打开推文」
+  el("replySend").textContent = isBili ? "发送" : "复制并打开推文";
+  el("replyHint").textContent = isBili
+    ? "「攻击」= 让大模型按提示词写一句刻薄回复（会覆盖编辑框）；「发送」= 真的以你的账号回复到 B 站。"
+    : "推特这边不代你发送（回复接口不稳）：「攻击」写一句，「复制并打开推文」把文字放进剪贴板并打开原推，你在回复框里 Ctrl+V 再发。";
   el("replyModal").classList.add("on");
   setTimeout(()=> el("replyText").focus(), 60);
 }
@@ -2913,12 +2945,13 @@ el("replyAttack").addEventListener("click", async ()=>{
 el("replySend").addEventListener("click", async ()=>{
   const content = el("replyText").value.trim();
   if(!content){ el("replyMsg").textContent = "内容是空的"; return; }
-  el("replyMsg").textContent = "发送中…";
+  el("replyMsg").textContent = "处理中…";
   const r = await api("/api/bili_reply", {item_id: replyId, content});
   el("replyMsg").textContent = r.message || (r.ok ? "已发送" : "失败");
   if(r.ok){
-    toast("已回复到 B 站");
-    setTimeout(()=> el("replyModal").classList.remove("on"), 700);
+    toast(r.message || "已发送");
+    if(r.opened) setTimeout(()=> el("replyModal").classList.remove("on"), 900);
+    else setTimeout(()=> el("replyModal").classList.remove("on"), 700);
   }
 });
 
