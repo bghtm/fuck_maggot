@@ -39,7 +39,8 @@ CLASSIFY_PROMPT = """你是一个中文网络评论审核助手。判断下面�
 
 ATTACK_PROMPT = (
     "你是一位网友，指出它的错误，用简短刻薄的语言攻击回复他，"
-    "不要让它看出来你是ai，避免使用中文句号：{text}"
+    "不要让它看出来你是ai，避免使用中文逗号，避免使用中文句号，"
+    "语气更像人类：{text}"
 )
 
 
@@ -303,7 +304,7 @@ def attack(cfg, text: str) -> str:
     return chat(
         cfg,
         [
-            {"role": "system", "content": "你只用一条简短的中文回复，不要加引号或解释。"},
+            {"role": "system", "content": "你只用一条简短的中文回复，不要加引号或解释。避免使用中文逗号，语气要像真人随手打的。"},
             {"role": "user", "content": ATTACK_PROMPT.format(text=text[:800])},
         ],
         temperature=0.9,

@@ -170,7 +170,8 @@ async function replyTo(message) {
 
 // ————————————————— 大模型 —————————————————
 const ATTACK_PROMPT =
-  "你是一位网友，指出它的错误，用简短刻薄的语言攻击回复他，不要让它看出来你是ai，避免使用中文句号：";
+  "你是一位网友，指出它的错误，用简短刻薄的语言攻击回复他，不要让它看出来你是ai，" +
+  "避免使用中文逗号，避免使用中文句号，语气更像人类：";
 
 const CLASSIFY_PROMPT = `你是一个中文网络评论审核助手。判断下面这条评论属于哪些类别（可多选，没有就空数组）：
 - 顺蛆：反跨性别、对跨性别者的辱骂/去人化
@@ -238,7 +239,7 @@ async function llmCall(message) {
       body: JSON.stringify({
         model,
         messages: [
-          { role: "system", content: action === "classify" ? "你只输出 JSON。" : "只回一条简短中文回复。" },
+          { role: "system", content: action === "classify" ? "你只输出 JSON。" : "只回一条简短中文回复，避免使用中文逗号，语气像真人随手打的。" },
           { role: "user", content: prompt },
         ],
         temperature: action === "classify" ? 0.1 : 0.9,

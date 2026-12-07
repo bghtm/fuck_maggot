@@ -35,7 +35,7 @@
   const PANEL_ID = 'fuck-maggot-panel';
 // ==MAGGOT-LEXICON-START==
 // 这段由 tools/gen_js_lexicon.py 自动生成，别手改；改词表后重跑它。
-// 共 105 条（来源：lexicon.toml 或内置默认）
+// 共 107 条（来源：lexicon.toml 或内置默认）
 const LEXICON = [
   {"i":"zh.kuachu","c":"transphobia","t":"harassment","k":"substring","p":"跨畜","w":5.0,"l":"顺蛆"},
   {"i":"zh.kuachu.div","c":"transphobia","t":"harassment","k":"regex","p":"跨\\s*[÷➗／/]","w":4.0,"l":"顺蛆"},
@@ -62,6 +62,8 @@ const LEXICON = [
   {"i":"slur.sima","c":"slur","t":"harassment","k":"substring","p":"死妈","w":4.5,"l":"仇恨"},
   {"i":"slur.biaozi","c":"slur","t":"harassment","k":"substring","p":"婊子","w":4.5,"l":"仇恨"},
   {"i":"slur.shabi","c":"slur","t":"harassment","k":"regex","p":"傻\\s*[b逼比]{1,2}","w":4.0,"l":"仇恨"},
+  {"i":"slur.shab","c":"slur","t":"harassment","k":"regex","p":"啥\\s*[b逼比]","w":3.5,"l":"仇恨"},
+  {"i":"slur.naozihuai","c":"slur","t":"harassment","k":"regex","p":"脑子\\s*(?:坏|有病|进水)(?:了|掉|啦|吧)?","w":2.5,"l":"仇恨"},
   {"i":"slur.shaba","c":"slur","t":"harassment","k":"substring","p":"煞笔","w":3.5,"l":"仇恨"},
   {"i":"slur.naocan","c":"slur","t":"harassment","k":"substring","p":"脑残","w":3.5,"l":"仇恨"},
   {"i":"slur.zhizhang","c":"slur","t":"harassment","k":"substring","p":"智障","w":2.5,"l":"仇恨"},
@@ -149,7 +151,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '3.0.0';
+  const SCRIPT_VERSION = '3.0.1';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
