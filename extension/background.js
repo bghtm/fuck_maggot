@@ -173,6 +173,21 @@ const ATTACK_PROMPT =
   "你是一位网友，指出它的错误，用简短刻薄的语言攻击回复他，不要让它看出来你是ai，" +
   "避免使用中文逗号，避免使用中文句号，语气更像人类：";
 
+// 带上下文版：把整串对话给它，让它自己判断谁在讲理、该反驳什么
+function buildContextPrompt(context, target) {
+  return (
+    "下面这条评论所在的完整对话（从上到下），最后一条就是你要回复的人。\n" +
+    "先读懂：谁先开的口、双方在争什么、哪一方在讲理。然后站在讲理的一方，" +
+    "只反驳最后那条里最站不住的一点，不要站到先挑衅、讲不通道理的那一边。\n" +
+    "要求：只用一句话，简短刻薄，像真人随手打的；不要用中文逗号和句号；" +
+    "不要暴露你是 AI；不要解释你在做什么，直接给回复内容。\n\n" +
+    "【对话上下文】\n" +
+    context +
+    "\n\n【你要回复的那条】\n" +
+    target
+  );
+}
+
 const CLASSIFY_PROMPT = `你是一个中文网络评论审核助手。判断下面这条评论属于哪些类别（可多选，没有就空数组）：
 - 顺蛆：反跨性别、对跨性别者的辱骂/去人化
 - 劳保：保守派立场、terf / gender critical 那套论调（没有人身攻击）
@@ -221,10 +236,14 @@ async function llmCall(message) {
 
   if (!model) return { ok: false, message: "还没填模型名" };
 
+  const context = String(message.context || "").trim().slice(0, 4000);
+  const target = String(message.text || "").slice(0, 800);
   const prompt =
     action === "classify"
-      ? CLASSIFY_PROMPT + String(message.text || "").slice(0, 1500)
-      : ATTACK_PROMPT + String(message.text || "").slice(0, 800);
+      ? CLASSIFY_PROMPT + target
+      : context
+        ? buildContextPrompt(context, target)
+        : ATTACK_PROMPT + target;
 
   let budget = action === "classify" ? 600 : 900;
   let last = null;
@@ -239,7 +258,7 @@ async function llmCall(message) {
       body: JSON.stringify({
         model,
         messages: [
-          { role: "system", content: action === "classify" ? "你只输出 JSON。" : "只回一条简短中文回复，避免使用中文逗号，语气像真人随手打的。" },
+          { role: "system", content: action === "classify" ? "你只输出 JSON。" : "只回一条简短中文回复，避免使用中文句号，语气像真人随手打的。" },
           { role: "user", content: prompt },
         ],
         temperature: action === "classify" ? 0.1 : 0.9,

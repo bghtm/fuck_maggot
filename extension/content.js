@@ -151,7 +151,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '3.0.1';
+  const SCRIPT_VERSION = '3.0.2';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
 
@@ -1607,6 +1607,110 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     styleBadge(badge);
   }
 
+  // —— 收集上下文：让 AI 知道这串对话在争什么，别站错边 ——
+  // 推特上「父推文 / 父父推文 / 主帖」都在页面上（帖子详情页是按顺序排的），
+  // B 站上则有 视频标题 + 楼主评论 + 楼中楼的父评论（main.js 抄好的 data-maggot-*）。
+  function closestThread(node) {
+    let cur = node;
+    while (cur) {
+      const tag = cur.tagName ? String(cur.tagName).toLowerCase() : "";
+      if (tag === "bili-comment-thread-renderer") return cur;
+      cur = cur.parentNode || cur.host || null;
+    }
+    return null;
+  }
+
+  function biliCardByAttr(attr, value) {
+    for (const card of biliCards()) {
+      if (card.getAttribute && card.getAttribute(attr) === String(value)) return card;
+    }
+    return null;
+  }
+
+  function collectThreadContext(unit) {
+    const out = [];
+    const push = (role, author, text) => {
+      const clean = String(text || "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!clean) return;
+      out.push({
+        role,
+        author: String(author || "").replace(/^@/, ""),
+        text: clean.slice(0, 600),
+      });
+    };
+
+    if (PLATFORM === "bilibili") {
+      const h1 = document.querySelector("h1.video-title, h1[title]");
+      const title = h1 ? h1.getAttribute("title") || h1.textContent || "" : "";
+      push("视频标题", "", title);
+      const thread = closestThread(unit);
+      if (thread) {
+        const tops = deepAll(thread.shadowRoot || thread, "bili-comment-renderer");
+        const top = tops[0];
+        if (top && top !== unit) push("楼主评论", biliAuthor(top).name, textOf(top));
+      }
+      const parentId = unit.getAttribute && unit.getAttribute("data-maggot-parent");
+      const myId = biliId(unit);
+      if (parentId && parentId !== myId) {
+        const parent = biliCardByAttr("data-maggot-rpid", parentId);
+        if (parent && parent !== unit) {
+          push("父评论（被回复的那条）", biliAuthor(parent).name, textOf(parent));
+        }
+      }
+      return out;
+    }
+
+    // —— 推特 ——
+    // 从目标往上按「Replying to @谁」逐级找：父推文 → 父父推文 → 主帖。
+    // 时间线上这些卡片不一定连在一起，所以只认「作者对得上」的那几张。
+    const all = collectUnits();
+    const idx = all.indexOf(unit);
+    if (idx <= 0) return out;
+    const handlesOf = (node) => {
+      const self = authorOf(node).screen_name;
+      return replyToOf(node, self)
+        .split(",")
+        .filter(Boolean)
+        .map((h) => h.toLowerCase());
+    };
+
+    const chain = [];
+    let want = handlesOf(unit);
+    for (let i = idx - 1; i >= 0 && chain.length < 3 && want.length; i -= 1) {
+      const cand = all[i];
+      const who = (authorOf(cand).screen_name || "").toLowerCase();
+      if (!who || !want.includes(who)) continue;
+      chain.unshift({ unit: cand, who, handles: handlesOf(cand) });
+      want = chain[0].handles;
+    }
+    // 兜底：帖子详情页本身就按顺序排好，拿不到「Replying to」时取前面几条
+    if (!chain.length && /\/status\/\d+/.test(location.pathname)) {
+      for (let i = Math.max(0, idx - 3); i < idx; i += 1) {
+        chain.push({ unit: all[i], who: authorOf(all[i]).screen_name, handles: [] });
+      }
+    }
+    chain.forEach((item, i) => {
+      const isDirectParent = i === chain.length - 1;
+      const isRoot = i === 0 && !item.handles.length;
+      const role = isDirectParent
+        ? "父推文（被回复的那条）"
+        : isRoot
+          ? "主帖（整串对话的起点）"
+          : "更上面的推文";
+      push(role, item.who, textOf(item.unit));
+    });
+    return out;
+  }
+
+  function formatContext(list) {
+    if (!list || !list.length) return "";
+    return list
+      .map((x, i) => `[${i + 1}] ${x.role}${x.author ? " @" + x.author : ""}：${x.text}`)
+      .join("\n");
+  }
+
   // —— 回复弹层 ——
   let composerEl = null;
 
@@ -1660,14 +1764,19 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         msg.textContent = "先配置大模型";
         return;
       }
-      msg.textContent = "让 AI 写…";
-      const res = await sendBg({ type: "maggot-llm", action: "attack", text });
+      // 先把上下文收集好（父推文 / 主帖 / 楼主评论），让 AI 明白在争什么
+      const ctxList = collectThreadContext(unit);
+      const ctx = formatContext(ctxList);
+      msg.textContent = ctxList.length ? `让 AI 写…（带 ${ctxList.length} 段上文）` : "让 AI 写…";
+      const res = await sendBg({ type: "maggot-llm", action: "attack", text, context: ctx });
       if (!res || !res.ok) {
         msg.textContent = "失败：" + ((res && res.message) || "未知");
         return;
       }
       area.value = res.text || "";
-      msg.textContent = "已生成，可改";
+      msg.textContent = ctxList.length
+        ? `已生成（读了 ${ctxList.length} 段上文），可改`
+        : "已生成，可改";
     });
 
     send.addEventListener("click", async () => {
@@ -2522,6 +2631,14 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         };
       }),
     };
+  };
+
+  // 调试/回归用：拿到某张卡片会发给 AI 的上下文（攻击按钮走的同一个函数）
+  window.__maggotThreadContext = function (index) {
+    const list = collectUnits();
+    const unit = list[index] || null;
+    if (!unit) return "";
+    return formatContext(collectThreadContext(unit));
   };
 
   function queueScore(unit, key, text) {

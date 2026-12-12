@@ -25,10 +25,12 @@ sys.path.insert(0, str(ROOT / "tools"))
 import http.server  # noqa: E402
 
 import cdp  # noqa: E402
-from x_mock import X_MOCK  # noqa: E402
+from x_mock import X_MOCK, X_THREAD  # noqa: E402
 
 TEXT1 = "你这话逻辑不通，先把数据摆出来"
 TEXT2 = "第二条也验一遍粘贴"
+
+PAGE = X_MOCK.replace("</body></html>", X_THREAD + "</body></html>")
 
 
 def chip_click(page, index: int) -> None:
@@ -60,7 +62,7 @@ def wait_value(page, expr: str, seconds: float = 12.0):
 
 
 def main() -> int:
-    body = X_MOCK.encode("utf-8")
+    body = PAGE.encode("utf-8")
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
@@ -132,6 +134,28 @@ def main() -> int:
                     failures.append(
                         f"第二条回复框已经开着，却又点了 reply（点击次数 {clicks_before}→{clicks_after}）"
                     )
+
+                # —— 上下文：攻击时要把父推文 / 主帖一起给 AI ——
+                idx = page.eval(
+                    """(function(){
+                      var d = window.__maggotDebug();
+                      for (var i = 0; i < d.rows.length; i += 1) {
+                        if ((d.rows[i].text || '').indexOf('敌方') >= 0) return i;
+                      }
+                      return -1;
+                    })()"""
+                )
+                if idx is None or int(idx) < 0:
+                    failures.append("找不到「敌方」那张卡片，没法验上下文")
+                else:
+                    ctx = page.eval(f"window.__maggotThreadContext({int(idx)})") or ""
+                    for need, why in (
+                        ("生理上改不了吧", "父推文没进上下文"),
+                        ("跨性别女性就是女性", "主帖没进上下文"),
+                        ("父推文", "没标出父推文角色"),
+                    ):
+                        if need not in ctx:
+                            failures.append(f"{why}：{ctx!r}")
     finally:
         server.shutdown()
 

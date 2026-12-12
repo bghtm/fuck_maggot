@@ -30,6 +30,11 @@
       if (m.mid) el.setAttribute("data-maggot-mid", String(m.mid));
       if (m.uname) el.setAttribute("data-maggot-uname", String(m.uname));
       if (m.avatar) el.setAttribute("data-maggot-avatar", String(m.avatar));
+      // 楼中楼的根 / 直接父级 —— 生成回复时要靠它们把上下文串起来
+      const root = d.root_str || d.root;
+      const parent = d.parent_str || d.parent;
+      if (root) el.setAttribute("data-maggot-root", String(root));
+      if (parent) el.setAttribute("data-maggot-parent", String(parent));
     } catch (e) {
       /* 组件内部字段名变了也不能影响页面 */
     }

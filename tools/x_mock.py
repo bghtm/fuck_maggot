@@ -89,3 +89,34 @@ X_MOCK = r"""<!doctype html>
 </script>
 </body></html>
 """
+
+# —— 串起来的对话：主帖 → 父推文 → 敌方回复 ——
+# 用来验证「攻击时把上下文一起发给 AI」：父推文、主帖都要能收上来。
+X_THREAD = r"""
+<article data-testid="tweet" role="article" data-n="thread-1">
+  <div data-testid="User-Name"><b>rootuser</b>
+    <a href="/rootuser">@rootuser</a>
+    <a href="/rootuser/status/1900000000000000010">2h</a></div>
+  <div data-testid="tweetText" lang="zh" dir="auto">主帖：跨性别女性就是女性 这条没什么可争的</div>
+  <div><span class="act" data-testid="reply" role="button">回复</span></div>
+</article>
+
+<article data-testid="tweet" role="article" data-n="thread-2">
+  <div data-testid="User-Name"><b>parentuser</b>
+    <a href="/parentuser">@parentuser</a>
+    <a href="/parentuser/status/1900000000000000011">1h</a></div>
+  <div>Replying to <a href="/rootuser">@rootuser</a></div>
+  <div data-testid="tweetText" lang="zh" dir="auto">父推文：生理上改不了吧 别自欺欺人</div>
+  <div><span class="act" data-testid="reply" role="button">回复</span></div>
+</article>
+
+<article data-testid="tweet" role="article" data-n="thread-3">
+  <div data-testid="User-Name"><b>enemyuser</b>
+    <a href="/enemyuser">@enemyuser</a>
+    <a href="/enemyuser/status/1900000000000000012">30m</a></div>
+  <div>Replying to <a href="/parentuser">@parentuser</a></div>
+  <div data-testid="tweetText" lang="zh" dir="auto">敌方：你脑子坏了才这么想</div>
+  <div><span class="act" data-testid="reply" role="button">回复</span></div>
+</article>
+"""
+
