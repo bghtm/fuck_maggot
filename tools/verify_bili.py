@@ -82,8 +82,9 @@ PROBE = r"""
   return JSON.stringify({
     cards: cards.length,
     rows: rows,
-    panel: !!document.getElementById('fuck-maggot-panel'),
-    version: (document.getElementById('fuck-maggot-panel') || {}).textContent || ''
+    // 面板已经搬去工具栏弹窗（popup），这里改用调试钩子判断脚本有没有跑起来
+    panel: typeof window.__maggotDebug === 'function',
+    version: (window.__maggotDebug ? window.__maggotDebug().version || '' : '')
   });
 })()
 """
@@ -143,7 +144,7 @@ def main() -> int:
     rows = info.get("rows") or []
     fails = []
     if not info.get("panel"):
-        fails.append("面板没挂上（content.js 没跑起来？）")
+        fails.append("content.js 没跑起来（__maggotDebug 不存在）")
     if not rows:
         fails.append("一条评论卡片都没找到")
     # 顶层评论和楼中楼必须都在 —— 楼中楼是另一个标签，最容易漏

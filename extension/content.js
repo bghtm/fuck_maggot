@@ -32,7 +32,6 @@
 (function () {
   'use strict';
 
-  const PANEL_ID = 'fuck-maggot-panel';
 // ==MAGGOT-LEXICON-START==
 // 这段由 tools/gen_js_lexicon.py 自动生成，别手改；改词表后重跑它。
 // 共 107 条（来源：lexicon.toml 或内置默认）
@@ -151,7 +150,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '4.0.0';
+  const SCRIPT_VERSION = '4.1.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = {
     port: 8765,
@@ -196,8 +195,6 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   let port = parseInt(cfgGet('port'), 10) || DEFAULTS.port;
   let token = String(cfgGet('token') || DEFAULTS.token);
   let auto = cfgGet('auto') !== false;
-  let pos = cfgGet('pos') || null;      // {x, y}：拖过去的位置，下次还在这儿
-  let minimized = cfgGet('min') === true;
 
   // ———————— 与本地软件通信 ————————
   function bridgeOn(p, path, options) {
@@ -2809,6 +2806,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   window.__maggotDebug = function () {
     const list = collectUnits();
     return {
+      version: SCRIPT_VERSION,
       platform: PLATFORM,
       auto: !!auto,
       hidden: !!document.hidden,
@@ -3083,16 +3081,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     mutTimer = setTimeout(tick, 700);
   }
 
-  // ———————— 面板 ————————
-  let statusEl = null;
-  let autoBox = null;
+  // ———————— 提示（面板已经搬去 popup，这里只留一个 toast 给卡片操作）————
   let noticeTimer = null;
-  let panelEl = null;
-  let bodyEl = null;
-  let miniEl = null;
-  let minBtnEl = null;
-  let titleEl = null;
-  let dragState = null;
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
@@ -3102,51 +3092,14 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   function setNotice(msg, ms) {
     notice = msg;
-    updatePanel();
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => {
       notice = '';
-      updatePanel();
     }, ms || 4000);
   }
 
-  function updatePanel() {
-    if (!statusEl) return;
-    const pending = unsent().length;
-    let state;
-    if (lastError) state = '<span style="color:#ff8f92">✕ 未连接</span>';
-    else if (authOk === false) state = '<span style="color:#ffc466">● 连上了，口令不对</span>';
-    else if (lastOkAt) state = '<span style="color:#9fe8b0">● 已连接</span>';
-    else state = '<span style="opacity:.6">… 探测端口</span>';
-
-    const scope = auto ? (autoEligible() ? '本页自动标记中' : '本页不处理（消息/设置页）')
-                       : '自动同步已关';
-
-    const shieldLine = shieldOn
-      ? `<br><span style="color:#ffc466">🛡 防网暴</span> ` +
-        `<span style="opacity:.7">${shieldMode === 'local' ? '本地' : shieldMode === 'ai' ? 'AI' : '双模式'}` +
-        ` · 遮住 <b>${shieldStats.hidden}</b> · 放开 <b>${shieldStats.safe}</b>` +
-        (shieldActive ? ` · 打分中 ${shieldActive}` : '') +
-        `</span>`
-      : '';
-
-    statusEl.innerHTML =
-      `${state} <span style="opacity:.45">:${port}</span>` +
-      `<br>采到 <b>${seen.size}</b> · 送走 <b>${uploaded}</b>` +
-      (pending ? ` · 待送 <b style="color:#ffc466">${pending}</b>` : '') +
-      (badged ? ` · 标记 <b>${badged}</b>` : '') +
-      `<br><span style="opacity:.5">${scope}</span>` +
-      shieldLine +
-      (lastError ? `<br><span style="color:#ff8f92">${esc(lastError)}</span>` : '') +
-      (notice ? `<br><span style="color:#9fe8b0">${esc(notice)}</span>` : '');
-
-    if (miniEl) {
-      const dot = lastError ? '✕' : lastOkAt ? '●' : '…';
-      miniEl.textContent = `${dot} ${seen.size}`;
-      miniEl.style.color = lastError ? '#ff8f92' : lastOkAt ? '#9fe8b0' : '#c9d1d9';
-    }
-    if (autoBox) autoBox.checked = auto;
-  }
+  // 面板没了，状态改由 popup 拉取；保留空函数是为了不碰几十个调用点
+  function updatePanel() {}
 
   // 一键发送：扫一次 + 探端口 + 发送，并把结果写回面板
   async function sendNow() {
@@ -3166,37 +3119,15 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     updatePanel();
   }
 
-  function button(label, onClick, style) {
-    const b = document.createElement('button');
-    b.textContent = label;
-    Object.assign(b.style, {
-      display: 'block',
-      width: '100%',
-      margin: '4px 0',
-      padding: '6px 8px',
-      borderRadius: '6px',
-      border: '1px solid rgba(255,255,255,.18)',
-      background: 'rgba(255,255,255,.08)',
-      color: '#e7e9ea',
-      fontSize: '12px',
-      cursor: 'pointer',
-    });
-    if (style) Object.assign(b.style, style);
-    b.addEventListener('click', onClick);
-    return b;
-  }
-
-  function askSettings() {
-    const p = prompt('本地软件端口（界面启动时会打印）', String(port));
-    if (p === null) return;
-    const next = parseInt(p, 10);
-    if (next > 0 && next < 65536) {
-      port = next;
+  function setPortToken(nextPort, nextToken) {
+    const p = parseInt(String(nextPort || ""), 10);
+    if (p > 0 && p < 65536) {
+      port = p;
       cfgSet('port', port);
     }
-    const t = prompt('接入口令（config.toml 的 [bridge] token）', token);
-    if (t !== null && t.trim()) {
-      token = t.trim();
+    const t = String(nextToken || "").trim();
+    if (t) {
+      token = t;
       cfgSet('token', token);
     }
     lastOkAt = 0;
@@ -3207,414 +3138,98 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     flushNow();
   }
 
-  // —— 位置与收起 ——
-  function viewport() {
+  // —— popup 用的状态快照 ——
+  function uiState() {
     return {
-      w: window.innerWidth || document.documentElement.clientWidth || 1400,
-      h: window.innerHeight || document.documentElement.clientHeight || 900,
+      version: SCRIPT_VERSION,
+      platform: PLATFORM,
+      port,
+      connected: !!lastOkAt && !lastError,
+      authOk: authOk,
+      error: lastError || "",
+      auto: !!auto,
+      seen: seen.size,
+      uploaded,
+      pending: unsent().length,
+      shieldOn,
+      shieldMode,
+      shield: {
+        hidden: shieldStats.hidden,
+        safe: shieldStats.safe,
+        active: shieldActive,
+        queued: shieldQueue.length,
+      },
+      llmReady: llmReady(),
+      llm: llmCfg || null,
+      notice: notice || "",
+      eligible: autoEligible(),
     };
   }
 
-  // 回默认：右下角
-  function resetPos() {
-    pos = null;
-    cfgSet('pos', null);
-    if (!panelEl) return;
-    panelEl.style.left = '';
-    panelEl.style.top = '';
-    panelEl.style.right = '16px';
-    panelEl.style.bottom = '16px';
-  }
-
-  // 不管之前怎么摆的，把它拽回可见范围。彻底不可见就回默认位置。
-  function ensureVisible() {
-    if (!panelEl) return;
-    const rect = panelEl.getBoundingClientRect();
-    const { w: vw, h: vh } = viewport();
-    if (!rect.width || !rect.height) return;
-
-    const offscreen =
-      rect.right < 8 || rect.bottom < 8 || rect.left > vw - 8 || rect.top > vh - 8;
-    if (offscreen) {
-      resetPos();
-      setNotice('面板跑出屏幕了，已放回右下角', 3000);
-      return;
-    }
-
-    let left = rect.left;
-    let top = rect.top;
-    if (left + rect.width > vw) left = Math.max(0, vw - rect.width - 4);
-    if (top + rect.height > vh) top = Math.max(0, vh - rect.height - 4);
-    if (left < 0) left = 0;
-    if (top < 0) top = 0;
-    if (Math.abs(left - rect.left) > 1 || Math.abs(top - rect.top) > 1) {
-      panelEl.style.left = left + 'px';
-      panelEl.style.top = top + 'px';
-      panelEl.style.right = 'auto';
-      panelEl.style.bottom = 'auto';
-      pos = { x: Math.round(left), y: Math.round(top) };
-      cfgSet('pos', pos);
-    }
-  }
-
-  function applyPos() {
-    if (!panelEl || !pos || typeof pos.x !== 'number') return;
-    panelEl.style.left = pos.x + 'px';
-    panelEl.style.top = pos.y + 'px';
-    panelEl.style.right = 'auto';
-    panelEl.style.bottom = 'auto';
-  }
-
-  function setMinimized(value, save) {
-    minimized = !!value;
-    if (save) cfgSet('min', minimized);
-    if (!panelEl) return;
-    bodyEl.style.display = minimized ? 'none' : 'block';
-    titleEl.style.display = minimized ? 'none' : 'inline';
-    miniEl.style.display = minimized ? 'inline' : 'none';
-    panelEl.style.width = minimized ? 'auto' : '214px';
-    minBtnEl.textContent = minimized ? '▢' : '—';
-    minBtnEl.title = minimized ? '展开' : '收起';
-    updatePanel();
-    // 收起后尺寸变了，重新确认它还在屏幕里（这就是"最小化后不见了"的解药）
-    requestAnimationFrame(() => ensureVisible());
-  }
-
-  function startDrag(e) {
-    if (!panelEl) return;
-    if (e.target.closest('button') || e.target.closest('input')) return;
-    const rect = panelEl.getBoundingClientRect();
-    dragState = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
-    panelEl.style.left = rect.left + 'px';
-    panelEl.style.top = rect.top + 'px';
-    panelEl.style.right = 'auto';
-    panelEl.style.bottom = 'auto';
-    e.preventDefault();
-  }
-
-  function onDragMove(e) {
-    if (!dragState || !panelEl) return;
-    const { w: vw, h: vh } = viewport();
-    const w = panelEl.offsetWidth || 214;
-    const h = panelEl.offsetHeight || 46;
-    // 用面板**真实**宽高钳制，别让它半个身子挂在屏幕外
-    const x = Math.min(Math.max(0, e.clientX - dragState.dx), Math.max(0, vw - w));
-    const y = Math.min(Math.max(0, e.clientY - dragState.dy), Math.max(0, vh - h));
-    panelEl.style.left = x + 'px';
-    panelEl.style.top = y + 'px';
-  }
-
-  function endDrag() {
-    if (!dragState || !panelEl) return;
-    dragState = null;
-    ensureVisible();
-    pos = {
-      x: parseInt(panelEl.style.left, 10) || 0,
-      y: parseInt(panelEl.style.top, 10) || 0,
-    };
-    cfgSet('pos', pos);
-  }
-
-  document.addEventListener('pointermove', onDragMove);
-  document.addEventListener('pointerup', endDrag);
-  document.addEventListener('pointercancel', endDrag);
-  window.addEventListener('resize', () => ensureVisible());
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) ensureVisible();
-  });
-
-  function buildPanel() {
-    if (document.getElementById(PANEL_ID)) return;
-    const panel = document.createElement('div');
-    panel.id = PANEL_ID;
-    Object.assign(panel.style, {
-      position: 'fixed',
-      right: '16px',
-      bottom: '16px',
-      zIndex: '2147483000',
-      width: '214px',
-      padding: '10px',
-      borderRadius: '10px',
-      background: 'rgba(0,0,0,.9)',
-      border: '1px solid rgba(255,255,255,.14)',
-      color: '#e7e9ea',
-      font: '12px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif',
-      boxShadow: '0 6px 22px rgba(0,0,0,.45)',
-      userSelect: 'none',
-    });
-    panelEl = panel;
-
-    const header = document.createElement('div');
-    Object.assign(header.style, {
-      display: 'flex',
-      alignItems: 'center',
-      gap: '6px',
-      cursor: 'move',
-      margin: '-2px 0 6px',
-      touchAction: 'none',
-    });
-    header.title = '按住这里可以拖动；双击回到右下角';
-    header.addEventListener('pointerdown', startDrag);
-    header.addEventListener('dblclick', (e) => {
-      e.preventDefault();
-      resetPos();
-      setNotice('已放回右下角');
-    });
-
-    titleEl = document.createElement('span');
-    titleEl.innerHTML =
-      `蛆虫扫地机 <span style="opacity:.4;font-weight:400">v${SCRIPT_VERSION}</span>`;
-    titleEl.style.fontWeight = '600';
-    titleEl.style.whiteSpace = 'nowrap';
-
-    miniEl = document.createElement('span');
-    miniEl.style.display = 'none';
-    miniEl.style.fontWeight = '600';
-    miniEl.style.whiteSpace = 'nowrap';
-
-    minBtnEl = document.createElement('button');
-    minBtnEl.textContent = '—';
-    Object.assign(minBtnEl.style, {
-      marginLeft: 'auto',
-      padding: '0 7px',
-      lineHeight: '18px',
-      fontSize: '13px',
-      background: 'rgba(255,255,255,.08)',
-      border: '1px solid rgba(255,255,255,.18)',
-      borderRadius: '6px',
-      color: '#e7e9ea',
-      cursor: 'pointer',
-    });
-    minBtnEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-      setMinimized(!minimized, true);
-    });
-
-    header.append(titleEl, miniEl, minBtnEl);
-
-    const body = document.createElement('div');
-    bodyEl = body;
-
-    statusEl = document.createElement('div');
-    statusEl.style.margin = '4px 0 8px';
-    statusEl.style.lineHeight = '1.65';
-
-    const autoRow = document.createElement('label');
-    autoRow.style.display = 'flex';
-    autoRow.style.alignItems = 'center';
-    autoRow.style.gap = '6px';
-    autoRow.style.margin = '6px 0';
-    autoRow.title = '通知页 / 推文详情页 / with_replies 页，自动把新内容送过去';
-    autoBox = document.createElement('input');
-    autoBox.type = 'checkbox';
-    autoBox.checked = auto;
-    autoBox.addEventListener('change', () => {
-      auto = autoBox.checked;
-      cfgSet('auto', auto);
-      updatePanel();
-      if (auto) tick();
-    });
-    const autoLabel = document.createElement('span');
-    autoLabel.textContent = '自动同步';
-    autoRow.append(autoBox, autoLabel);
-
-    body.append(statusEl);
-    body.append(
-      button('一键发送到软件', sendNow, {
-        background: 'rgba(59,130,246,.32)',
-        borderColor: 'rgba(59,130,246,.65)',
-        fontWeight: '600',
-        padding: '8px',
-        margin: '0 0 6px',
-      })
-    );
-    body.append(
-      button('扫一屏并发送', async () => {
+  async function handleUiCommand(cmd, payload) {
+    switch (cmd) {
+      case "setAuto":
+        auto = !!payload;
+        cfgSet("auto", auto);
+        if (auto) tick();
+        return { ok: true };
+      case "setShield":
+        shieldOn = !!payload;
+        cfgSet("shield", shieldOn);
+        applyShieldAll();
+        return { ok: true };
+      case "setShieldMode":
+        shieldMode = String(payload || "local");
+        cfgSet("shieldMode", shieldMode);
+        if (shieldOn) applyShieldAll();
+        return { ok: true };
+      case "setPortToken":
+        setPortToken(payload && payload.port, payload && payload.token);
+        return { ok: true };
+      case "scanSend":
         scanNow();
         await sendNow();
-      })
-    );
-    body.append(button('同步登录状态到软件', () => pushLogin(false)));
-    body.append(autoRow);
-
-    // —— 防网暴模式 ——
-    const shieldBox = document.createElement('div');
-    shieldBox.style.cssText = 'margin:8px 0;padding:8px;border:1px solid #2b3340;border-radius:8px';
-    const shieldRow = document.createElement('label');
-    shieldRow.style.cssText = 'display:flex;align-items:center;gap:6px;font-weight:600';
-    shieldRow.title = '先把所有内容盖成 ***，再并发打分，只自动放出「安全」的';
-    const shieldCheck = document.createElement('input');
-    shieldCheck.type = 'checkbox';
-    shieldCheck.checked = shieldOn;
-    const shieldLabel = document.createElement('span');
-    shieldLabel.textContent = '防网暴模式';
-    shieldRow.append(shieldCheck, shieldLabel);
-
-    const modeRow = document.createElement('div');
-    modeRow.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;opacity:.9';
-    const modeText = document.createElement('span');
-    modeText.textContent = '打分方式';
-    const modeSel = document.createElement('select');
-    modeSel.style.cssText =
-      'flex:1;background:#0f1319;color:#e6e8eb;border:1px solid #2b3340;border-radius:6px;padding:3px 6px';
-    [
-      ['local', '本地规则（快，不花钱）'],
-      ['ai', 'AI 判定（准，费额度）'],
-      ['both', '双模式（本地先筛，AI 复核）'],
-    ].forEach(([value, label]) => {
-      const opt = document.createElement('option');
-      opt.value = value;
-      opt.textContent = label;
-      if (value === shieldMode) opt.selected = true;
-      modeSel.appendChild(opt);
-    });
-    const modeHint = document.createElement('div');
-    modeHint.style.cssText = 'margin-top:6px;font-size:11px;opacity:.55;line-height:1.5';
-    modeHint.textContent = '开启后所有内容默认显示 ***，判为安全的自动展开，其余点一下展开。';
-
-    modeRow.append(modeText, modeSel);
-    shieldBox.append(shieldRow, modeRow, modeHint);
-    body.append(shieldBox);
-
-    shieldCheck.addEventListener('change', () => {
-      shieldOn = shieldCheck.checked;
-      cfgSet('shield', shieldOn);
-      applyShieldAll();
-      updatePanel();
-    });
-    modeSel.addEventListener('change', () => {
-      shieldMode = modeSel.value;
-      cfgSet('shieldMode', shieldMode);
-      if (shieldOn) applyShieldAll();
-      updatePanel();
-    });
-
-    // —— 大模型（可选）：和软件里的配置项一致 ——
-    const llmBox = document.createElement('div');
-    llmBox.style.margin = '8px 0';
-    const llmHead = document.createElement('div');
-    llmHead.style.cssText = 'display:flex;align-items:center;gap:6px;font-weight:600;margin-bottom:4px';
-    const llmTitle = document.createElement('span');
-    llmTitle.textContent = '大模型（AI 判定 / 攻击）';
-    const llmState = document.createElement('span');
-    llmState.style.cssText = 'font-weight:400;opacity:.6';
-    llmHead.append(llmTitle, llmState);
-
-    const mk = (ph, type) => {
-      const i = document.createElement('input');
-      i.placeholder = ph;
-      i.type = type || 'text';
-      i.style.cssText =
-        'width:100%;box-sizing:border-box;margin:2px 0;padding:4px 6px;border-radius:6px;' +
-        'border:1px solid #2b3340;background:#0f1319;color:#e6e8eb;font:12px/1.5 inherit';
-      return i;
-    };
-    const inBase = mk('接口地址，填到 /v1，如 https://api.deepseek.com/v1');
-    const inKey = mk('API Key', 'password');
-    const inModel = mk('模型名，如 deepseek-flash');
-    const modelList = document.createElement('datalist');
-    modelList.id = 'maggot-llm-models';
-    inModel.setAttribute('list', modelList.id);
-    const llmRow = document.createElement('div');
-    llmRow.style.cssText = 'display:flex;gap:6px;align-items:center;margin-top:2px';
-    const llmToggle = document.createElement('label');
-    llmToggle.style.cssText = 'display:flex;align-items:center;gap:4px;font-size:12px;opacity:.85';
-    const llmBoxInput = document.createElement('input');
-    llmBoxInput.type = 'checkbox';
-    const llmToggleText = document.createElement('span');
-    llmToggleText.textContent = '启用';
-    llmToggle.append(llmBoxInput, llmToggleText);
-
-    // 自动判定：开了以后每张新卡片自动跑一次 AI（同一页限量，避免烧额度）
-    const autoAiLabel = document.createElement('label');
-    autoAiLabel.style.cssText = 'display:flex;align-items:center;gap:4px;font-size:12px;opacity:.85;margin-top:2px';
-    const autoAiBox = document.createElement('input');
-    autoAiBox.type = 'checkbox';
-    const autoAiText = document.createElement('span');
-    autoAiText.textContent = '自动判定新评论（每页最多 15 条）';
-    autoAiLabel.append(autoAiBox, autoAiText);
-
-    function fillLlmForm(cfg) {
-      const c = cfg || {};
-      inBase.value = c.base_url || '';
-      inKey.value = c.api_key || '';
-      inModel.value = c.model || '';
-      llmBoxInput.checked = !!c.enabled;
-      autoAiBox.checked = !!c.auto_ai;
-      llmState.textContent = llmReady() ? '' : '（未配置）';
-    }
-
-    async function saveLlm() {
-      const cfg = {
-        enabled: llmBoxInput.checked,
-        base_url: inBase.value.trim().replace(/\/+$/, ''),
-        api_key: inKey.value.trim(),
-        model: inModel.value.trim(),
-        auto_ai: autoAiBox.checked,
-        auto_ai_limit: 15,
-      };
-      await sendBg({ type: 'maggot-llm-config', config: cfg });
-      llmCfg = cfg;
-      llmState.textContent = llmReady() ? '' : '（未配置）';
-      setNotice('大模型配置已保存');
-      if (cfg.enabled && cfg.auto_ai) {
-        autoAiLeft = 0;
+        return { ok: true, message: notice };
+      case "flush":
+        await flushNow();
+        return { ok: true, message: notice };
+      case "pushLogin":
+        await pushLogin(false);
+        return { ok: true, message: notice };
+      case "clearCache":
+        clearAll();
+        return { ok: true, message: notice };
+      case "items":
+        return { ok: true, items: Array.from(seen.values()) };
+      case "revealAll":
+        revealAllUnits();
+        return { ok: true };
+      case "llmChanged":
+        llmCfg = null;
+        await loadLlmCfg();
         scanNow();
-      }
+        return { ok: true };
+      default:
+        return { ok: false, message: "未知命令：" + cmd };
     }
+  }
 
-    const btnRow = document.createElement('div');
-    btnRow.style.cssText = 'display:flex;gap:6px;margin-top:4px';
-    const getModels = button('获取模型', async () => {
-      getModels.textContent = '…';
-      const res = await sendBg({
-        type: 'maggot-llm',
-        action: 'models',
-        base: inBase.value.trim(),
-        api_key: inKey.value.trim() || undefined,
-      });
-      getModels.textContent = '获取模型';
-      if (!res || !res.ok) {
-        setNotice('取模型失败：' + ((res && res.message) || '未知'), 7000);
-        return;
+  if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      if (!msg || !msg.type) return undefined;
+      if (msg.type === "maggot-ui-state") {
+        sendResponse({ ok: true, state: uiState() });
+        return true;
       }
-      modelList.innerHTML = '';
-      (res.models || []).forEach((m) => {
-        const o = document.createElement('option');
-        o.value = m;
-        modelList.appendChild(o);
-      });
-      if (!inModel.value && res.models && res.models.length) inModel.value = res.models[0];
-      setNotice(`取到 ${res.models.length} 个模型，下拉里选`);
-    });
-    const saveBtn = button('保存', saveLlm);
-    btnRow.append(getModels, saveBtn);
-
-    llmBox.append(llmHead, inBase, inKey, inModel, modelList, llmToggle, autoAiLabel, btnRow);
-    body.append(llmBox);
-    loadLlmCfg().then((cfg) => {
-      fillLlmForm(cfg);
-      if (llmReady() && cfg && cfg.auto_ai) {
-        autoAiLeft = 0;
-        scanNow();
+      if (msg.type === "maggot-ui-cmd") {
+        handleUiCommand(msg.cmd, msg.payload).then(
+          (res) => sendResponse(res || { ok: true }),
+          (err) => sendResponse({ ok: false, message: String((err && err.message) || err) })
+        );
+        return true;
       }
+      return undefined;
     });
-
-    body.append(button('设置端口 / 口令', askSettings));
-    body.append(button('复制全部（备用）', copyAll));
-    body.append(button('清空本地缓存', clearAll, { color: '#f4212e' }));
-
-    const hint = document.createElement('div');
-    hint.textContent = '只读页面 · 不发写请求 · 顶部可拖动';
-    hint.style.opacity = '.45';
-    hint.style.marginTop = '6px';
-    body.append(hint);
-
-    panel.append(header, body);
-    document.body.appendChild(panel);
-    applyPos();
-    setMinimized(minimized, false);
-    updatePanel();
   }
 
   function clearAll() {
@@ -3723,7 +3338,6 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   // ———————— 启动 ————————
   loadStored();
   const boot = async () => {
-    buildPanel();
     if (PLATFORM === "bilibili") askMyBiliMid(); // 知道我是谁，才能决定「删除」按钮出不出来
     await discover(); // 先探端口，面板一秒内就能显示连没连上
     updatePanel();
@@ -3742,11 +3356,6 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     if (!document.hidden) tick();
   });
 
-  // X 是 SPA：切页后 DOM 换掉，面板可能被顶掉
-  setInterval(() => {
-    if (!document.getElementById(PANEL_ID) && document.body) buildPanel();
-    updatePanel();
-  }, 1000);
 
   // 页面里改了 hash（比如从别处点链接跳过来）也认
   window.addEventListener("hashchange", maybeReportHash);
@@ -3755,8 +3364,6 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   function startObserver() {
     if (!document.documentElement) return;
     new MutationObserver((records) => {
-      const panel = document.getElementById(PANEL_ID);
-      if (panel && records.every((r) => panel.contains(r.target))) return;
       scheduleScan();
     }).observe(document.documentElement, { childList: true, subtree: true });
 
@@ -3778,11 +3385,6 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   if (typeof GM_registerMenuCommand === 'function') {
     GM_registerMenuCommand('一键发送到软件', sendNow);
-    GM_registerMenuCommand('设置端口 / 口令', askSettings);
-    GM_registerMenuCommand('面板回到右下角', () => {
-      resetPos();
-      setMinimized(false, true);
-      setNotice('已放回右下角');
-    });
+    GM_registerMenuCommand('同步登录状态到软件', () => pushLogin(false));
   }
 })();

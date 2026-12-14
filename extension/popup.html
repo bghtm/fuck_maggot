@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>蛆除打辱</title>
+<style>
+  :root {
+    --bg: #0e1013; --card: #161a20; --line: #242a33; --ink: #e6e8eb;
+    --dim: #8b95a3; --red: #e5484d; --amber: #f5a524; --green: #3ba55d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; width: 340px; background: var(--bg); color: var(--ink);
+    font: 12px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .brand { font-weight: 700; font-size: 13px; }
+  .ver { color: var(--dim); font-size: 11px; }
+  .spacer { flex: 1; }
+  button {
+    font: inherit; cursor: pointer; border-radius: 7px; border: 1px solid var(--line);
+    background: #1c222b; color: var(--ink); padding: 5px 10px;
+  }
+  button:hover { border-color: #3a4351; }
+  button.primary { background: rgba(59,130,246,.28); border-color: rgba(59,130,246,.6); font-weight: 600; }
+  button.danger { color: #ff8f92; border-color: rgba(229,72,77,.5); }
+  main { padding: 10px 12px; }
+  .status { color: var(--dim); line-height: 1.7; margin-bottom: 8px; }
+  .status b { color: var(--ink); }
+  .dot-ok { color: #9fe8b0; } .dot-err { color: #ff8f92; } .dot-warn { color: #ffc466; }
+  .row { display: flex; gap: 6px; }
+  .row > * { flex: 1; }
+  .card {
+    border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px; margin: 8px 0;
+    background: var(--card);
+  }
+  .card h3 { margin: 0 0 6px; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  label.check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  select, input[type="text"], input[type="password"], input[type="number"] {
+    width: 100%; background: #0f1319; color: var(--ink); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 7px; font: inherit;
+  }
+  .field { margin: 5px 0; }
+  .field span { display: block; color: var(--dim); font-size: 11px; margin-bottom: 2px; }
+  .muted { color: var(--dim); font-size: 11px; }
+  details summary { cursor: pointer; color: var(--dim); font-size: 11px; margin-top: 6px; user-select: none; }
+  .msg { color: #9fe8b0; min-height: 16px; margin-top: 6px; font-size: 11px; }
+  .msg.err { color: #ff8f92; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">蛆除打辱</span>
+  <span class="ver" id="ver"></span>
+  <span class="spacer"></span>
+  <button id="refresh" title="刷新状态">⟳</button>
+</header>
+
+<main>
+  <div class="status" id="status">读取中…</div>
+
+  <div class="row">
+    <button class="primary" id="scanSend">扫一屏并发送</button>
+    <button id="flush">一键发送</button>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <button id="pushLogin">同步登录状态</button>
+  </div>
+
+  <div class="card">
+    <label class="check"><input type="checkbox" id="auto"> 自动同步（新内容自动送给软件）</label>
+    <div style="height:8px"></div>
+    <label class="check"><input type="checkbox" id="shield"> <b>防网暴模式</b></label>
+    <div class="field" style="margin-top:6px">
+      <span>打分方式</span>
+      <select id="shieldMode">
+        <option value="local">本地规则（快，不花钱）</option>
+        <option value="ai">AI 判定（准，费额度）</option>
+        <option value="both">双模式（本地先筛，AI 复核）</option>
+      </select>
+    </div>
+    <div class="muted">开启后所有内容默认显示 ***，判为安全的自动展开，其余点一下展开。</div>
+  </div>
+
+  <div class="card">
+    <h3>大模型 <span class="muted" id="llmState"></span></h3>
+    <div class="field"><span>接口地址（到 /v1 为止）</span>
+      <input type="text" id="llmBase" placeholder="https://api.deepseek.com/v1"></div>
+    <div class="field"><span>API Key</span>
+      <input type="password" id="llmKey" placeholder="sk-…"></div>
+    <div class="field"><span>模型名</span>
+      <input type="text" id="llmModel" list="llmModels" placeholder="deepseek-flash"></div>
+    <datalist id="llmModels"></datalist>
+    <div class="row" style="margin-top:6px">
+      <button id="getModels">获取模型</button>
+      <button class="primary" id="saveLlm">保存</button>
+    </div>
+    <div style="margin-top:6px" class="row">
+      <label class="check"><input type="checkbox" id="llmEnabled"> 启用</label>
+      <label class="check"><input type="checkbox" id="llmAuto"> 自动判定</label>
+    </div>
+    <div class="muted" id="llmHint" style="margin-top:4px"></div>
+  </div>
+
+  <details>
+    <summary>高级</summary>
+    <div class="field"><span>本地软件端口</span><input type="number" id="port" placeholder="8765"></div>
+    <div class="field"><span>接入口令</span><input type="text" id="token" placeholder="maggot-local"></div>
+    <div class="row" style="margin-top:4px">
+      <button id="savePort">保存端口 / 口令</button>
+      <button id="copyAll">复制全部</button>
+      <button class="danger" id="clearCache">清空缓存</button>
+    </div>
+  </details>
+
+  <div class="msg" id="msg"></div>
+</main>
+
+<script src="popup.js"></script>
+</body>
+</html>
