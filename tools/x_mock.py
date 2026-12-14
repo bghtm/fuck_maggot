@@ -23,7 +23,11 @@ X_MOCK = r"""<!doctype html>
 </style></head><body>
 
 <article data-testid="tweet" role="article" data-n="1">
-  <div><b>someone</b> <a href="/someone/status/1900000000000000001">2h</a></div>
+  <div data-testid="User-Name">
+    <div><a href="/someone"><b>someone</b></a></div>
+    <div><a href="/someone">@someone</a> ·
+      <a href="/someone/status/1900000000000000001"><time datetime="2026-12-03T10:00:00Z">2h</time></a></div>
+  </div>
   <div data-testid="tweetText" lang="zh" dir="auto">跨性别女性不是女性这种话也有人信</div>
   <div>
     <span class="act" data-testid="reply" role="button">回复</span>

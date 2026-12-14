@@ -151,9 +151,18 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '3.0.2';
+  const SCRIPT_VERSION = '4.0.0';
   const STORE_KEY = 'fuck_maggot_capture_v3';
-  const DEFAULTS = { port: 8765, token: 'maggot-local', auto: true, pos: null, min: false };
+  const DEFAULTS = {
+    port: 8765,
+    token: 'maggot-local',
+    auto: true,
+    pos: null,
+    min: false,
+    // 防网暴模式：先全遮住，再并发打分，只自动放出「安全」的
+    shield: false,
+    shieldMode: 'local', // local | ai | both
+  };
 
   // ———————— 配置（Tampermonkey 存储，失败退回 localStorage）————————
   const hasGM = typeof GM_getValue === 'function';
@@ -1388,6 +1397,195 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     (textEl.parentElement || textEl).appendChild(row);
   }
 
+  // ———————— 防网暴模式 ————————
+  // 开了以后：内容先全盖成 ***，再按「本地 / AI / 双模式」并发打分，
+  // 只有判成「安全」的才自动揭开；其余留着 *** 让你自己点开。
+  const SHIELD_SAFE_SCORE = 2.0; // 低于这个分数、且没有任何标签 = 安全
+  const SHIELD_CONCURRENCY = 3; // AI 请求并发数
+  let shieldOn = cfgGet("shield") === true;
+  let shieldMode = String(cfgGet("shieldMode") || "local");
+  const shieldQueue = [];
+  let shieldActive = 0;
+  let shieldStats = { queued: 0, safe: 0, hidden: 0 };
+
+  function shieldTextEl(unit) {
+    if (PLATFORM === "bilibili") return biliBodyEl(unit);
+    return ownQuery(unit, TEXT_SEL) || unit.querySelector(TEXT_SEL);
+  }
+
+  function revealUnit(unit) {
+    const st = unit.__shield;
+    if (!st) return;
+    try {
+      st.el.style.color = "";
+      st.el.style.textShadow = "";
+      st.el.style.cursor = "";
+    } catch (e) {
+      /* 节点可能已经被 React 换掉 */
+    }
+    if (st.onText) {
+      try {
+        st.el.removeEventListener("click", st.onText);
+      } catch (e) {
+        /* 忽略 */
+      }
+    }
+    if (st.chip && st.chip.parentNode) st.chip.parentNode.removeChild(st.chip);
+    unit.__shield = null;
+    unit.__shieldRevealed = true;
+  }
+
+  function hideUnit(unit) {
+    if (!shieldOn || !unit || unit.__shield || unit.__shieldRevealed) return;
+    const el = shieldTextEl(unit);
+    if (!el) return;
+    const chip = document.createElement("span");
+    chip.className = "m-shield-chip";
+    chip.textContent = "*** 点击展开";
+    chip.title = "防网暴模式：内容先遮住，点一下看原文";
+    chip.style.cssText =
+      "display:inline-block;margin:2px 0;padding:1px 10px;border-radius:999px;cursor:pointer;" +
+      "font:600 12px/1.9 system-ui,'Segoe UI',sans-serif;color:#c9d1d9;" +
+      "background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22)";
+    const reveal = (e) => {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      revealUnit(unit);
+    };
+    chip.addEventListener("click", reveal);
+    // 正文本身也能点（字是透明的），但别抢链接的点击
+    const onText = (e) => {
+      if (e.target && e.target.closest && e.target.closest("a")) return;
+      reveal(e);
+    };
+    el.addEventListener("click", onText);
+    el.style.color = "transparent";
+    el.style.textShadow = "0 0 7px rgba(230,232,235,.85)";
+    el.style.cursor = "pointer";
+    const parent = el.parentNode;
+    if (parent && parent.insertBefore) parent.insertBefore(chip, el);
+    unit.__shield = { el, chip, onText };
+  }
+
+  function shieldLocalVerdict(text) {
+    try {
+      const r = scoreText(text);
+      return { safe: r.score < SHIELD_SAFE_SCORE && !(r.labels || []).length };
+    } catch (e) {
+      return { safe: false };
+    }
+  }
+
+  async function shieldAiVerdict(text) {
+    const res = await sendBg({
+      type: "maggot-llm",
+      action: "classify",
+      text: text.slice(0, 1500),
+    });
+    if (!res || !res.ok) return { safe: false, failed: true };
+    return {
+      safe: Number(res.score || 0) < SHIELD_SAFE_SCORE && !(res.labels || []).length,
+    };
+  }
+
+  async function scoreShieldUnit(unit) {
+    // 注意：这里不能用 textOf(unit) —— 正文可能已经被 applyMask 脱敏成
+    // 「你脑***才这么想」，再拿去打分会命中不了原词，于是把骂人的判成安全。
+    const text = String(unit.__shieldText || "").trim();
+    if (!text) {
+      hideUnit(unit);
+      shieldStats.hidden += 1;
+      updatePanel();
+      return;
+    }
+    let local = null;
+    let ai = null;
+    if (shieldMode === "local" || shieldMode === "both") local = shieldLocalVerdict(text);
+    // 双模式：本地已经判不安全就不用再花 AI 额度了
+    if (shieldMode === "ai" || (shieldMode === "both" && local && local.safe)) {
+      ai = await shieldAiVerdict(text);
+    }
+    const safe =
+      shieldMode === "both"
+        ? !!(local && local.safe && ai && ai.safe)
+        : shieldMode === "ai"
+          ? !!(ai && ai.safe)
+          : !!(local && local.safe);
+    if (safe) {
+      revealUnit(unit);
+      shieldStats.safe += 1;
+    } else {
+      hideUnit(unit);
+      shieldStats.hidden += 1;
+    }
+    updatePanel();
+  }
+
+  function pumpShield() {
+    while (shieldActive < SHIELD_CONCURRENCY && shieldQueue.length) {
+      const unit = shieldQueue.shift();
+      shieldActive += 1;
+      scoreShieldUnit(unit)
+        .catch(() => {
+          /* 单条失败不影响别的 */
+        })
+        .finally(() => {
+          shieldActive -= 1;
+          pumpShield();
+        });
+    }
+  }
+
+  // 拿「没被脱敏的原文本」：优先用采集到的那份（seen），再退回 DOM
+  function originalTextOf(unit) {
+    try {
+      const id = statusOf(unit).id;
+      const item = id ? seen.get(id) : null;
+      if (item && item.text) return String(item.text);
+    } catch (e) {
+      /* statusOf 拿不到就用 DOM */
+    }
+    const el = shieldTextEl(unit);
+    if (!el) return "";
+    const raw = PLATFORM === "bilibili" ? deepText(el) : el.innerText || el.textContent || "";
+    return String(raw || "").trim();
+  }
+
+  function queueShield(unit, text) {
+    if (!shieldOn || !unit || unit.__shieldQueued || unit.__shieldRevealed) return;
+    unit.__shieldQueued = true;
+    unit.__shieldText = text != null ? String(text) : originalTextOf(unit);
+    hideUnit(unit); // 先盖住，不等打分
+    shieldQueue.push(unit);
+    shieldStats.queued += 1;
+    pumpShield();
+  }
+
+  function revealAllUnits() {
+    shieldQueue.length = 0;
+    for (const unit of collectUnits()) {
+      revealUnit(unit);
+      unit.__shieldQueued = false;
+    }
+    updatePanel();
+  }
+
+  function applyShieldAll() {
+    if (!shieldOn) {
+      revealAllUnits();
+      return;
+    }
+    shieldStats = { queued: 0, safe: 0, hidden: 0 };
+    for (const unit of collectUnits()) {
+      unit.__shieldQueued = false;
+      unit.__shieldRevealed = false;
+      queueShield(unit);
+    }
+    updatePanel();
+  }
+
   // 胶囊挂在哪儿：依次尝试三种锚点，全失败才放弃。
   //   1. 昵称**右边**（用户要求的位置：跟着名字走，不另起一行）
   //   2. 本条自己的 <time> 所在行（详情页主楼头部可能没有 User-Name）
@@ -1413,8 +1611,18 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const name =
       ownQuery(unit, '[data-testid="User-Name"]') ||
       unit.querySelector('[data-testid="User-Name"]');
+    // 优先贴在「@handle」右边 —— 用户要的是紧跟 ID，同一行；
+    // 一行放不下时它自然换行（inline-flex），不会另起一块把正文挤下去。
+    if (name) {
+      for (const a of name.querySelectorAll('a[href^="/"]')) {
+        const label = (a.textContent || "").trim();
+        if (/^@[A-Za-z0-9_]{1,15}$/.test(label) && a.parentElement) {
+          return { parent: a.parentElement, before: a.nextSibling };
+        }
+      }
+    }
     if (name && name.parentElement) {
-      // 紧跟昵称后面，而不是甩到整行最右（那样名字长的时候胶囊会飘很远）
+      // 跟不到 handle 就退回「跟在昵称块后面」
       return { parent: name.parentElement, before: name.nextSibling };
     }
     const time = ownTime(unit) || unit.querySelector("time");
@@ -1452,6 +1660,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     unit.__maggotBadge = badge;
     unit.dataset.maggotDone = "1";
     if (r.score > 0) badged += 1;
+    // 防网暴要先拿到**没脱敏**的原文，所以必须在 applyMask 之前排队
+    if (shieldOn) queueShield(unit, textOf(unit).trim());
     applyMask(unit, r);
   }
 
@@ -2607,6 +2817,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       cards: list.length,
       seen: seen.size,
       cached: scoreCache.size,
+      shield: { on: shieldOn, mode: shieldMode, hidden: shieldStats.hidden, safe: shieldStats.safe },
       rows: list.slice(0, 500).map((c) => {
         const t = textOf(c);
         let score = null;
@@ -2911,12 +3122,21 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const scope = auto ? (autoEligible() ? '本页自动标记中' : '本页不处理（消息/设置页）')
                        : '自动同步已关';
 
+    const shieldLine = shieldOn
+      ? `<br><span style="color:#ffc466">🛡 防网暴</span> ` +
+        `<span style="opacity:.7">${shieldMode === 'local' ? '本地' : shieldMode === 'ai' ? 'AI' : '双模式'}` +
+        ` · 遮住 <b>${shieldStats.hidden}</b> · 放开 <b>${shieldStats.safe}</b>` +
+        (shieldActive ? ` · 打分中 ${shieldActive}` : '') +
+        `</span>`
+      : '';
+
     statusEl.innerHTML =
       `${state} <span style="opacity:.45">:${port}</span>` +
       `<br>采到 <b>${seen.size}</b> · 送走 <b>${uploaded}</b>` +
       (pending ? ` · 待送 <b style="color:#ffc466">${pending}</b>` : '') +
       (badged ? ` · 标记 <b>${badged}</b>` : '') +
       `<br><span style="opacity:.5">${scope}</span>` +
+      shieldLine +
       (lastError ? `<br><span style="color:#ff8f92">${esc(lastError)}</span>` : '') +
       (notice ? `<br><span style="color:#9fe8b0">${esc(notice)}</span>` : '');
 
@@ -3216,6 +3436,58 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     );
     body.append(button('同步登录状态到软件', () => pushLogin(false)));
     body.append(autoRow);
+
+    // —— 防网暴模式 ——
+    const shieldBox = document.createElement('div');
+    shieldBox.style.cssText = 'margin:8px 0;padding:8px;border:1px solid #2b3340;border-radius:8px';
+    const shieldRow = document.createElement('label');
+    shieldRow.style.cssText = 'display:flex;align-items:center;gap:6px;font-weight:600';
+    shieldRow.title = '先把所有内容盖成 ***，再并发打分，只自动放出「安全」的';
+    const shieldCheck = document.createElement('input');
+    shieldCheck.type = 'checkbox';
+    shieldCheck.checked = shieldOn;
+    const shieldLabel = document.createElement('span');
+    shieldLabel.textContent = '防网暴模式';
+    shieldRow.append(shieldCheck, shieldLabel);
+
+    const modeRow = document.createElement('div');
+    modeRow.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;opacity:.9';
+    const modeText = document.createElement('span');
+    modeText.textContent = '打分方式';
+    const modeSel = document.createElement('select');
+    modeSel.style.cssText =
+      'flex:1;background:#0f1319;color:#e6e8eb;border:1px solid #2b3340;border-radius:6px;padding:3px 6px';
+    [
+      ['local', '本地规则（快，不花钱）'],
+      ['ai', 'AI 判定（准，费额度）'],
+      ['both', '双模式（本地先筛，AI 复核）'],
+    ].forEach(([value, label]) => {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = label;
+      if (value === shieldMode) opt.selected = true;
+      modeSel.appendChild(opt);
+    });
+    const modeHint = document.createElement('div');
+    modeHint.style.cssText = 'margin-top:6px;font-size:11px;opacity:.55;line-height:1.5';
+    modeHint.textContent = '开启后所有内容默认显示 ***，判为安全的自动展开，其余点一下展开。';
+
+    modeRow.append(modeText, modeSel);
+    shieldBox.append(shieldRow, modeRow, modeHint);
+    body.append(shieldBox);
+
+    shieldCheck.addEventListener('change', () => {
+      shieldOn = shieldCheck.checked;
+      cfgSet('shield', shieldOn);
+      applyShieldAll();
+      updatePanel();
+    });
+    modeSel.addEventListener('change', () => {
+      shieldMode = modeSel.value;
+      cfgSet('shieldMode', shieldMode);
+      if (shieldOn) applyShieldAll();
+      updatePanel();
+    });
 
     // —— 大模型（可选）：和软件里的配置项一致 ——
     const llmBox = document.createElement('div');
