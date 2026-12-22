@@ -41,11 +41,15 @@ CHECK = """(function(){
     }
     var br = badge.getBoundingClientRect();
     var hr = handle ? handle.getBoundingClientRect() : null;
+    // handle 后面紧跟着「· 时间」：胶囊必须放在时间后面，不能压住它
+    var timeEl = c.querySelector('time');
+    var tr = timeEl ? (timeEl.closest('a') || timeEl).getBoundingClientRect() : null;
     res.push({
       hasBadge: true,
       position: getComputedStyle(badge).position,
       sameLine: hr ? Math.abs(br.top - hr.top) < 14 : null,
-      afterHandle: hr ? br.left >= hr.right - 2 : null
+      afterHandle: hr ? br.left >= hr.right - 2 : null,
+      clearsTime: tr ? br.left >= tr.right - 2 : null
     });
   }
   return JSON.stringify(res);
@@ -97,6 +101,8 @@ def main() -> int:
                     fails.append(f"胶囊不是绝对定位: {c}")
                 if c["sameLine"] is False or c["afterHandle"] is False:
                     fails.append(f"胶囊位置不对: {c}")
+                if c.get("clearsTime") is False:
+                    fails.append(f"胶囊压住了时间: {c}")
             print("胶囊检查:", checks)
     finally:
         srv.shutdown()

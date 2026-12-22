@@ -150,7 +150,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '4.1.1';
+  const SCRIPT_VERSION = '4.1.2';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = {
     port: 8765,
@@ -1633,13 +1633,16 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const name =
       ownQuery(unit, '[data-testid="User-Name"]') ||
       unit.querySelector('[data-testid="User-Name"]');
-    // 优先贴在「@handle」右边 —— 用户要的是紧跟 ID，同一行；
-    // 一行放不下时它自然换行（inline-flex），不会另起一块把正文挤下去。
+    // 贴在「@handle 那一行的末尾」——handle 右边紧跟着「· 时间」，
+    // 直接放在 handle 后面会和时间文字叠在一起，所以拿 <time> 当锚点；
+    // 没有时间才退回 handle 本身。
     if (name) {
       for (const a of name.querySelectorAll('a[href^="/"]')) {
         const label = (a.textContent || "").trim();
         if (/^@[A-Za-z0-9_]{1,15}$/.test(label) && a.parentElement) {
-          return { parent: a.parentElement, before: a.nextSibling, anchor: a };
+          const time = name.querySelector("time") || ownTime(unit);
+          const anchor = time ? time.closest("a") || time : a;
+          return { parent: a.parentElement, before: a.nextSibling, anchor };
         }
       }
     }
