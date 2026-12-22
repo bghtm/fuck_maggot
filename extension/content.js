@@ -150,7 +150,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '4.1.3';
+  const SCRIPT_VERSION = '4.1.4';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = {
     port: 8765,
@@ -1655,7 +1655,17 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const time = ownTime(unit) || unit.querySelector("time");
     if (time) {
       const anchor = time.closest("a") || time;
-      if (anchor.parentElement) return { parent: anchor.parentElement, before: null, anchor };
+      // 详情页主楼还没画出 User-Name 时，时间会和「查看」挤在同一行；
+      // 这时宁可先挂到正文，也不要压住查看数。等头部出来会自动改挂 @handle。
+      let row = anchor.parentElement;
+      let hasViews = false;
+      for (let i = 0; row && i < 3; i++, row = row.parentElement) {
+        if (row.querySelector && row.querySelector('a[href*="/analytics"]')) {
+          hasViews = true;
+          break;
+        }
+      }
+      if (!hasViews && anchor.parentElement) return { parent: anchor.parentElement, before: null, anchor };
     }
     const text =
       ownQuery(unit, TEXT_SEL) ||
@@ -1686,17 +1696,36 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     badge.__anchor = target;
   }
 
-  let xRepositionTimer = null;
-  window.addEventListener("resize", () => {
+  // X 会二次排版：图片/翻译/回复分批渲染、详情弹层晚一步挂出 User-Name，
+  // 都会让 @handle / 时间那一行挪位置，或者换掉锚点元素。胶囊是绝对定位的，
+  // 只在第一次画时算一次 left/top，锚点一挪就留在旧高度（例如掉到操作栏上）。
+  // 每次扫描后都按当前 DOM 重新找挂点，把已经画出来的胶囊贴回去；
+  // 晚出现的 User-Name 也会让胶囊从 <time> 改挂到 @handle。
+  function alignXBadges() {
     if (PLATFORM === "bilibili") return;
-    clearTimeout(xRepositionTimer);
-    xRepositionTimer = setTimeout(() => {
-      for (const unit of collectUnits()) {
-        const b = unit.__maggotBadge;
-        if (b && b.isConnected && b.__anchor) placeXBadge(unit, b, b.__anchor);
+    for (const unit of collectUnits()) {
+      const badge = unit.__maggotBadge;
+      if (!badge || !badge.isConnected) continue;
+      const mount = mountPoint(unit);
+      const anchor = mount && mount.anchor;
+      if (anchor && anchor.isConnected) placeXBadge(unit, badge, anchor);
+    }
+  }
+
+  let xAlignTimer = null;
+  function scheduleXAlign() {
+    if (PLATFORM === "bilibili" || xAlignTimer) return;
+    xAlignTimer = setTimeout(() => {
+      xAlignTimer = null;
+      try {
+        alignXBadges();
+      } catch (e) {
+        /* 排版还没稳定，下一轮再对齐 */
       }
-    }, 200);
-  });
+    }, 250);
+  }
+
+  window.addEventListener("resize", scheduleXAlign);
 
   function decorate(unit, r) {
     if (!unit || !r) return;
@@ -1706,7 +1735,11 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     // 不能用「单元里有没有 .maggot-badge」判断 —— 嵌套容器时胶囊会挂在单元外面，
     // 那样每轮扫描都查不到，于是每隔几秒多一个，堆成一列。
     const existing = unit.__maggotBadge;
-    if (existing && existing.isConnected) return;
+    if (existing && existing.isConnected) {
+      // 已经画过也还要对齐：X 刚才是「胶囊画好了，但卡片又重排了一次」
+      if (PLATFORM !== "bilibili") scheduleXAlign();
+      return;
+    }
     // 只认「属于本单元」的胶囊：引用块里那个不算，否则转帖卡片会被误判成已画过
     if (!existing && ownQueryAll(unit, ".maggot-badge").length) return;
     const mount = mountPoint(unit);
@@ -1725,6 +1758,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       if (pos === "static") unit.style.position = "relative";
       unit.appendChild(badge);
       placeXBadge(unit, badge, mount.anchor);
+      // 下一帧再对一次：首次排版常常还没稳定（图片、翻译、弹层动画）
+      scheduleXAlign();
     }
     unit.__maggotBadge = badge;
     unit.dataset.maggotDone = "1";
