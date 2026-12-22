@@ -12,7 +12,24 @@ sys.path.insert(0, str(ROOT / "tools"))
 import cdp  # noqa: E402
 from x_mock import X_MOCK  # noqa: E402
 
-BODY = X_MOCK.encode("utf-8")
+# 详情页主楼：<time> 不在 User-Name 头部，而是和「查看」数挤在正文下面一行。
+# 胶囊不能跟这个时间绑（会压住查看数），要回退到 @handle。
+DETAIL_CARD = """
+<article data-testid="tweet" role="article" data-n="detail">
+  <div data-testid="User-Name">
+    <div><a href="/detailuser"><b>detailuser</b></a></div>
+    <div><a href="/detailuser">@detailuser</a></div>
+  </div>
+  <div data-testid="tweetText" lang="zh" dir="auto">详情页帖子：时间在正文下面，和查看数在同一行</div>
+  <div class="meta">
+    <a href="/detailuser/status/1900000000000000003/history">上次编辑 <time datetime="2026-12-21T14:53:38Z">下午10:53 · 2026年12月21日</time></a> ·
+    <a href="/detailuser/status/1900000000000000003/analytics">2.1万 查看</a>
+  </div>
+  <div><span class="act" data-testid="reply" role="button">回复</span></div>
+</article>
+"""
+
+BODY = X_MOCK.replace("</body></html>", DETAIL_CARD + "</body></html>").encode("utf-8")
 
 MEASURE = """(function(){
   var arts = document.querySelectorAll('article[data-testid="tweet"]');
@@ -41,15 +58,23 @@ CHECK = """(function(){
     }
     var br = badge.getBoundingClientRect();
     var hr = handle ? handle.getBoundingClientRect() : null;
-    // handle 后面紧跟着「· 时间」：胶囊必须放在时间后面，不能压住它
+    // handle 后面紧跟着「· 时间」：胶囊必须放在时间后面，不能压住它。
+    // 详情页主楼的时间在正文下面（和查看数一行），这时胶囊跟 handle，
+    // 不在同一行，所以只在「同时间一行」时要求 clearsTime。
     var timeEl = c.querySelector('time');
     var tr = timeEl ? (timeEl.closest('a') || timeEl).getBoundingClientRect() : null;
+    var viewsEl = c.querySelector('a[href*="/analytics"]');
+    var vr = viewsEl ? viewsEl.getBoundingClientRect() : null;
+    var timeOnLine = !!(tr && Math.abs(br.top - tr.top) < 14);
+    var overlapsViews = !!(vr && br.left < vr.right - 2 && br.right > vr.left + 2 && br.top < vr.bottom - 2 && br.bottom > vr.top + 2);
     res.push({
       hasBadge: true,
       position: getComputedStyle(badge).position,
       sameLine: hr ? Math.abs(br.top - hr.top) < 14 : null,
       afterHandle: hr ? br.left >= hr.right - 2 : null,
-      clearsTime: tr ? br.left >= tr.right - 2 : null
+      clearsTime: tr ? (timeOnLine ? br.left >= tr.right - 2 : null) : null,
+      timeOnLine: timeOnLine,
+      overlapsViews: overlapsViews
     });
   }
   return JSON.stringify(res);
@@ -103,6 +128,8 @@ def main() -> int:
                     fails.append(f"胶囊位置不对: {c}")
                 if c.get("clearsTime") is False:
                     fails.append(f"胶囊压住了时间: {c}")
+                if c.get("overlapsViews"):
+                    fails.append(f"胶囊压住了查看数: {c}")
             print("胶囊检查:", checks)
     finally:
         srv.shutdown()

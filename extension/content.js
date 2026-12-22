@@ -150,7 +150,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '4.1.2';
+  const SCRIPT_VERSION = '4.1.3';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = {
     port: 8765,
@@ -1634,13 +1634,15 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       ownQuery(unit, '[data-testid="User-Name"]') ||
       unit.querySelector('[data-testid="User-Name"]');
     // 贴在「@handle 那一行的末尾」——handle 右边紧跟着「· 时间」，
-    // 直接放在 handle 后面会和时间文字叠在一起，所以拿 <time> 当锚点；
-    // 没有时间才退回 handle 本身。
+    // 直接放在 handle 后面会和时间文字叠在一起，所以拿 <time> 当锚点。
+    // ★ 只认 User-Name 头部这一行里的 <time>：详情页主楼（尤其「上次编辑」的）
+    //   时间被挪到正文下面的「… · 2.1万 查看」那一行，不在头部；
+    //   这时跟时间绑会压住查看数，改跟 handle 绑。
     if (name) {
       for (const a of name.querySelectorAll('a[href^="/"]')) {
         const label = (a.textContent || "").trim();
         if (/^@[A-Za-z0-9_]{1,15}$/.test(label) && a.parentElement) {
-          const time = name.querySelector("time") || ownTime(unit);
+          const time = name.querySelector("time");
           const anchor = time ? time.closest("a") || time : a;
           return { parent: a.parentElement, before: a.nextSibling, anchor };
         }
