@@ -150,7 +150,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '4.1.0';
+  const SCRIPT_VERSION = '4.1.1';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = {
     port: 8765,
@@ -1189,11 +1189,12 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     .maggot-badge .m-fen{background:rgba(245,165,36,.10);color:#ffc466}
     .maggot-badge .m-chou{background:rgba(229,72,77,.10);color:#ff9ea1}
     .maggot-badge .m-del,.maggot-badge .m-ai,.maggot-badge .m-reply,
-    .maggot-badge .m-airesult{cursor:pointer;padding:0 6px;border-radius:999px;font-weight:600}
+    .maggot-badge .m-airesult,.maggot-badge .m-reveal{cursor:pointer;padding:0 6px;border-radius:999px;font-weight:600}
     .maggot-badge .m-del{border:1px solid rgba(229,72,77,.55);color:#ff8f92;background:rgba(229,72,77,.08)}
     .maggot-badge .m-ai{border:1px solid rgba(160,110,240,.5);color:#c9a6ff;background:rgba(160,110,240,.10)}
     .maggot-badge .m-reply{border:1px solid rgba(59,130,246,.5);color:#93c0ff;background:rgba(59,130,246,.10)}
     .maggot-badge .m-airesult{background:rgba(160,110,240,.16);color:#d7c2ff;cursor:default}
+    .maggot-badge .m-reveal{cursor:pointer;border:1px solid rgba(255,255,255,.28);color:#c9d1d9;background:rgba(255,255,255,.07)}
     /* 回复弹层：位置由 JS 算（靠近点击处、不压住评论），标题栏可拖动 */
     .m-composer{position:fixed;z-index:2147483000;width:380px;max-width:calc(100vw - 16px);
       background:#161a20;color:#e6e8eb;border:1px solid #2b3340;border-radius:14px;
@@ -1362,6 +1363,30 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const changed = maskTextNodes(textEl, r.maskFloor);
     MASK_STATE.set(textEl, changed);
     if (!changed.length) return;
+
+    // 推特：把「显示原文」也做成胶囊里的一颗 —— 不额外加一行，
+    // 否则脱敏生效时卡片变高，滚动同样会跳。
+    if (PLATFORM !== "bilibili" && unit.__maggotBadge) {
+      let shown = true;
+      const reveal = document.createElement("span");
+      reveal.className = "m-chip m-reveal";
+      reveal.textContent = "原文";
+      reveal.title = "显示被打码的原文 / 再点还原";
+      reveal.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        for (const [node, before] of changed) {
+          node.nodeValue = shown ? before : maskText(before, r.maskFloor);
+        }
+        shown = !shown;
+        reveal.textContent = shown ? "还原" : "原文";
+      });
+      unit.__maggotBadge.appendChild(reveal);
+      if (unit.__maggotBadge.__anchor) {
+        placeXBadge(unit, unit.__maggotBadge, unit.__maggotBadge.__anchor);
+      }
+      return;
+    }
 
     const row = document.createElement("div");
     row.className = "maggot-mask-row";
@@ -1614,27 +1639,59 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       for (const a of name.querySelectorAll('a[href^="/"]')) {
         const label = (a.textContent || "").trim();
         if (/^@[A-Za-z0-9_]{1,15}$/.test(label) && a.parentElement) {
-          return { parent: a.parentElement, before: a.nextSibling };
+          return { parent: a.parentElement, before: a.nextSibling, anchor: a };
         }
       }
     }
     if (name && name.parentElement) {
       // 跟不到 handle 就退回「跟在昵称块后面」
-      return { parent: name.parentElement, before: name.nextSibling };
+      return { parent: name.parentElement, before: name.nextSibling, anchor: name };
     }
     const time = ownTime(unit) || unit.querySelector("time");
     if (time) {
       const anchor = time.closest("a") || time;
-      if (anchor.parentElement) return { parent: anchor.parentElement, before: null };
+      if (anchor.parentElement) return { parent: anchor.parentElement, before: null, anchor };
     }
     const text =
       ownQuery(unit, TEXT_SEL) ||
       unit.querySelector(TEXT_SEL);
     if (text && text.parentElement) {
-      return { parent: text.parentElement, before: text };
+      return { parent: text.parentElement, before: text, anchor: text };
     }
     return null;
   }
+
+  // 推特：胶囊绝对定位在 @handle 右侧，**不占文档流**。
+  // 这样卡片高度不随胶囊出现而变化，滚动位置不会被顶下去（也就不会「跳回上面」）。
+  function placeXBadge(unit, badge, anchor) {
+    const target = anchor && anchor.isConnected ? anchor : unit;
+    const ur = unit.getBoundingClientRect();
+    const ar = target.getBoundingClientRect();
+    badge.style.position = "absolute";
+    badge.style.margin = "0";
+    badge.style.zIndex = "5";
+    let left = ar.right - ur.left + 8;
+    let top = ar.top - ur.top;
+    const w = badge.offsetWidth || 0;
+    const maxLeft = Math.max(0, ur.width - w - 4);
+    if (w && left > maxLeft) left = maxLeft;
+    if (left < 0) left = 0;
+    badge.style.left = Math.round(left) + "px";
+    badge.style.top = Math.round(top) + "px";
+    badge.__anchor = target;
+  }
+
+  let xRepositionTimer = null;
+  window.addEventListener("resize", () => {
+    if (PLATFORM === "bilibili") return;
+    clearTimeout(xRepositionTimer);
+    xRepositionTimer = setTimeout(() => {
+      for (const unit of collectUnits()) {
+        const b = unit.__maggotBadge;
+        if (b && b.isConnected && b.__anchor) placeXBadge(unit, b, b.__anchor);
+      }
+    }, 200);
+  });
 
   function decorate(unit, r) {
     if (!unit || !r) return;
@@ -1652,8 +1709,18 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const badge = badgeFor(r);
     if (PLATFORM === "bilibili") addDeleteChip(badge, unit);
     addActionChips(badge, unit);
-    if (mount.before) mount.parent.insertBefore(badge, mount.before);
-    else mount.parent.appendChild(badge);
+    if (PLATFORM === "bilibili") {
+      if (mount.before) mount.parent.insertBefore(badge, mount.before);
+      else mount.parent.appendChild(badge);
+    } else {
+      // ★ 推特：绝对定位覆盖在名字行上，不占文档流 ——
+      //   以前 inline 插进去，一行放不下就换行，卡片高度一变，
+      //   下面所有推文整体下移，滚动时就像「突然跳回上面」。
+      const pos = getComputedStyle(unit).position;
+      if (pos === "static") unit.style.position = "relative";
+      unit.appendChild(badge);
+      placeXBadge(unit, badge, mount.anchor);
+    }
     unit.__maggotBadge = badge;
     unit.dataset.maggotDone = "1";
     if (r.score > 0) badged += 1;
