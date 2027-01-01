@@ -150,7 +150,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '4.1.5';
+  const SCRIPT_VERSION = '4.1.6';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = {
     port: 8765,
@@ -1035,6 +1035,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         const status = statusOf(node);
         if (status.id && seen.has(status.id)) {
           // 收过了也要补一次装饰：X 滚动时节点会被复用，标签会被冲掉
+          node.__maggotKey = status.id;
           if (scoreCache.has(status.id)) decorate(node, scoreCache.get(status.id));
           else queueScore(node, status.id, textOf(node).trim());
           continue;
@@ -1050,12 +1051,14 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
           const ownText = textOf(node).trim();
           if (ownText) {
             const key = 'h' + hash(ownText.slice(0, 160));
+            node.__maggotKey = key;
             if (scoreCache.has(key)) decorate(node, scoreCache.get(key));
             else queueScore(node, key, ownText);
           }
           continue;
         }
         if (seen.has(item.id)) {
+          node.__maggotKey = item.id;
           if (!scoreCache.has(item.id)) scoreCache.set(item.id, scoreText(item.text));
           decorate(node, scoreCache.get(item.id));
           continue;
@@ -1467,23 +1470,78 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
         };
   }
 
+  // 隐藏前把正文元素原来的 inline 样式记下来。恢复时不能简单清空：
+  // 新版 X 某些卡片（首页/引用卡）的白色是写在 inline style 上的，清掉就露出
+  // 默认的黑色，深色页上看起来就是「字体变黑、看不见」。
+  function restoreShieldInline(el, orig) {
+    if (!el) return;
+    try {
+      el.style.color = (orig && orig.color) || "";
+      el.style.textShadow = (orig && orig.textShadow) || "";
+      el.style.cursor = (orig && orig.cursor) || "";
+    } catch (e) {
+      /* 节点可能已经被 React 换掉 */
+    }
+  }
+
+  function parseCssColor(value) {
+    const m = String(value || "").match(
+      /rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d*\.?\d+))?\s*\)/
+    );
+    if (!m) return null;
+    return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+  }
+
+  function luminanceOf(rgb) {
+    const f = (v) => {
+      const x = v / 255;
+      return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+  }
+
+  function effectiveBackground(el) {
+    let node = el;
+    while (node && node.nodeType === 1) {
+      const bg = parseCssColor(getComputedStyle(node).backgroundColor);
+      if (bg && bg[3] > 0.5) return bg;
+      if (node === document.documentElement) break;
+      node = node.parentElement;
+    }
+    try {
+      const bg = parseCssColor(getComputedStyle(document.body).backgroundColor);
+      if (bg && bg[3] > 0.5) return bg;
+    } catch (e) {
+      /* 忽略 */
+    }
+    return shieldTheme().key === "light" ? [255, 255, 255, 1] : [0, 0, 0, 1];
+  }
+
+  // 防网暴恢复后，如果正文颜色因为 X 的样式/节点变化变得和背景一样黑，
+  // 即使原来 inline 颜色没丢也要兜底成可读的前景色。
+  function ensureReadableTextColor(el) {
+    try {
+      const fg = parseCssColor(getComputedStyle(el).color);
+      const bg = effectiveBackground(el);
+      if (!fg || !bg) return;
+      const lf = luminanceOf(fg);
+      const lb = luminanceOf(bg);
+      const contrast = (Math.max(lf, lb) + 0.05) / (Math.min(lf, lb) + 0.05);
+      if (fg[3] > 0.2 && contrast >= 2.5) return;
+      const target = lb > 0.5 ? [15, 20, 25] : [231, 233, 234];
+      el.style.color = `rgb(${target[0]}, ${target[1]}, ${target[2]})`;
+    } catch (e) {
+      /* 节点可能已不在 */
+    }
+  }
+
   function revealUnit(unit) {
     const st = unit.__shield;
     if (!st) return;
-    const clear = (el) => {
-      try {
-        if (!el) return;
-        el.style.color = "";
-        el.style.textShadow = "";
-        el.style.cursor = "";
-      } catch (e) {
-        /* 节点可能已经被 React 换掉 */
-      }
-    };
-    clear(st.el);
-    // React 可能已经把正文节点换成新的：那个新节点也得恢复
-    const cur = shieldTextEl(unit);
-    if (cur && cur !== st.el) clear(cur);
+    restoreShieldInline(st.el, st.orig);
+    ensureReadableTextColor(st.el);
+    // React 可能已经把正文节点换成新的。那个新节点没有被我们改过，不要去动它
+    // 的 inline style —— 否则同样可能把 X 写的颜色清掉。
     if (st.onText) {
       try {
         st.el.removeEventListener("click", st.onText);
@@ -1501,6 +1559,17 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     const el = shieldTextEl(unit);
     if (!el) return;
     const theme = shieldTheme();
+    const origInlineColor = el.style.color || "";
+    const orig = {
+      // 透明色不要存下来当原色，否则恢复时还是看不见；交给 X 自己的样式即可。
+      color:
+        origInlineColor === "transparent" ||
+        /^rgba?\([^)]*,\s*0(?:\.0+)?\)$/.test(origInlineColor)
+          ? ""
+          : origInlineColor,
+      textShadow: el.style.textShadow || "",
+      cursor: el.style.cursor || "",
+    };
     const chip = document.createElement("span");
     chip.className = "m-shield-chip";
     chip.textContent = "*** 点击展开";
@@ -1529,7 +1598,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     el.style.cursor = "pointer";
     const parent = el.parentNode;
     if (parent && parent.insertBefore) parent.insertBefore(chip, el);
-    unit.__shield = { el, chip, onText, themeKey: theme.key };
+    unit.__shield = { el, chip, onText, orig, themeKey: theme.key };
   }
 
   // X 会二次渲染：把插进去的「*** 点击展开」冲掉、把正文的 inline style 清空，
@@ -1555,19 +1624,34 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
       st.el.style.textShadow &&
       st.themeKey === theme.key;
     if (ok) return;
+    restoreShieldInline(st.el, st.orig);
     try {
-      if (st.el && st.el.isConnected) {
-        st.el.style.color = "";
-        st.el.style.textShadow = "";
-        st.el.style.cursor = "";
-        if (st.onText) st.el.removeEventListener("click", st.onText);
-      }
+      if (st.onText) st.el.removeEventListener("click", st.onText);
     } catch (e) {
       /* 节点已不在 */
     }
     if (st.chip && st.chip.parentNode) st.chip.parentNode.removeChild(st.chip);
     unit.__shield = null;
     hideUnit(unit);
+  }
+
+  // 整张卡片被 X 复用成另一条推文时，把旧徽章和旧遮罩状态一起清掉，
+  // 否则会出现「徽章已经是新推文的安全，但正文还卡在上一条的遮罩里」。
+  function resetShield(unit) {
+    const st = unit.__shield;
+    if (st) {
+      restoreShieldInline(st.el, st.orig);
+      try {
+        if (st.onText) st.el.removeEventListener("click", st.onText);
+      } catch (e) {
+        /* 节点已不在 */
+      }
+      if (st.chip && st.chip.parentNode) st.chip.parentNode.removeChild(st.chip);
+    }
+    unit.__shield = null;
+    unit.__shieldQueued = false;
+    unit.__shieldRevealed = false;
+    unit.__shieldText = "";
   }
 
   function shieldLocalVerdict(text) {
@@ -1826,6 +1910,24 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
   function decorate(unit, r) {
     if (!unit || !r) return;
     ensureStyle();
+    // ★ X 的虚拟列表会把同一个 <article> 节点复用给另一条推文。
+    //   如果 key 变了，旧胶囊和旧防网暴状态都属于上一条推文，必须一起作废；
+    //   否则会出现「徽章已经是新推文的安全，正文却还卡在上一条的遮罩里」。
+    const key = String(unit.__maggotKey || "");
+    // 只有稳定的状态 id 才用来判断「换个推文了」。引用块（新 X 没有链接）
+    // 用正文哈希当 key，而脱敏会把正文改成 *，哈希跟着变 —— 不能因此把
+    // 自己的遮罩/脱敏状态当成节点复用给清掉，否则会反复重置。
+    const stableKey = !!key && key.charAt(0) !== "h";
+    if (stableKey && unit.__maggotSeenKey && key !== unit.__maggotSeenKey) {
+      const oldBadge = unit.__maggotBadge;
+      if (oldBadge && oldBadge.parentNode) oldBadge.parentNode.removeChild(oldBadge);
+      unit.__maggotBadge = null;
+      delete unit.dataset.maggotDone;
+      resetShield(unit);
+      const curText = shieldTextEl(unit);
+      if (curText) MASK_STATE.delete(curText);
+    }
+    if (key) unit.__maggotSeenKey = key;
     // 去重：记住「这条卡片上我自己画的胶囊」。还在页面上就跳过；
     // 被 React 换掉/删掉了就重画。
     // 不能用「单元里有没有 .maggot-badge」判断 —— 嵌套容器时胶囊会挂在单元外面，
@@ -3060,6 +3162,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 
   function queueScore(unit, key, text) {
     if (!key || !text) return;
+    unit.__maggotKey = key;
     let r = scoreCache.get(key);
     if (!r) {
       try {
