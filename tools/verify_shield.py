@@ -108,6 +108,72 @@ def main() -> int:
             if ok_rows and all(r["shielded"] for r in ok_rows):
                 failures.append("正常内容全被遮住了（应该自动放开）")
 
+            # X 二次渲染：React 可能把插进去的「*** 点击展开」冲掉、把正文 inline style
+            # 清空。这时必须自己恢复，否则只剩透明字（深色页上看起来就是黑块）。
+            page.eval(
+                """(function(){
+                  var a = [].find.call(document.querySelectorAll('article'), function(x){
+                    return (x.innerText || '').indexOf('敌方') >= 0;
+                  });
+                  if (!a) return;
+                  var c = a.querySelector('.m-shield-chip');
+                  if (c) c.remove();
+                  var t = a.querySelector('[data-testid="tweetText"]') || a.querySelector('div[dir="auto"][lang]');
+                  if (t) { t.style.color = ''; t.style.textShadow = ''; }
+                })()"""
+            )
+            time.sleep(2.8)
+            recovered = page.eval(
+                """(function(){
+                  var a = [].find.call(document.querySelectorAll('article'), function(x){
+                    return (x.innerText || '').indexOf('敌方') >= 0;
+                  });
+                  var t = a ? (a.querySelector('[data-testid="tweetText"]') || a.querySelector('div[dir="auto"][lang]')) : null;
+                  var c = t ? getComputedStyle(t) : null;
+                  return JSON.stringify({
+                    chip: !!(a && a.querySelector('.m-shield-chip')),
+                    transparent: c ? c.color.replace(/\\s/g, '') === 'rgba(0,0,0,0)' : false
+                  });
+                })()"""
+            )
+            rec = _json.loads(recovered or "{}")
+            print("二次渲染冲掉 *** 后:", rec)
+            if not rec.get("chip") or not rec.get("transparent"):
+                failures.append("X 二次渲染把 *** 冲掉后没有重新遮住")
+
+            # React 直接把正文节点整个换掉。
+            page.eval(
+                """(function(){
+                  var a = [].find.call(document.querySelectorAll('article'), function(x){
+                    return (x.innerText || '').indexOf('敌方') >= 0;
+                  });
+                  if (!a) return;
+                  var t = a.querySelector('[data-testid="tweetText"]') || a.querySelector('div[dir="auto"][lang]');
+                  if (!t) return;
+                  var clone = t.cloneNode(true);
+                  clone.removeAttribute('style');
+                  t.parentNode.replaceChild(clone, t);
+                })()"""
+            )
+            time.sleep(2.8)
+            swapped = page.eval(
+                """(function(){
+                  var a = [].find.call(document.querySelectorAll('article'), function(x){
+                    return (x.innerText || '').indexOf('敌方') >= 0;
+                  });
+                  var t = a ? (a.querySelector('[data-testid="tweetText"]') || a.querySelector('div[dir="auto"][lang]')) : null;
+                  var c = t ? getComputedStyle(t) : null;
+                  return JSON.stringify({
+                    chip: !!(a && a.querySelector('.m-shield-chip')),
+                    transparent: c ? c.color.replace(/\\s/g, '') === 'rgba(0,0,0,0)' : false
+                  });
+                })()"""
+            )
+            sw = _json.loads(swapped or "{}")
+            print("正文节点被换掉后:", sw)
+            if not sw.get("chip") or not sw.get("transparent"):
+                failures.append("正文节点被 React 换掉后没有重新遮住")
+
             # 点 *** 能展开
             if shielded:
                 page.eval("document.querySelector('.m-shield-chip').click()")

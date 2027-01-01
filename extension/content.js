@@ -150,7 +150,7 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
 // ==MAGGOT-LEXICON-END==
 
   // 版本号：改这里之后跑 tools/install_extension.py，会同步到 manifest.json
-  const SCRIPT_VERSION = '4.1.4';
+  const SCRIPT_VERSION = '4.1.5';
   const STORE_KEY = 'fuck_maggot_capture_v3';
   const DEFAULTS = {
     port: 8765,
@@ -1435,16 +1435,55 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     return ownQuery(unit, TEXT_SEL) || unit.querySelector(TEXT_SEL);
   }
 
+  // 遮罩颜色跟 X 当前主题走：深色页用浅色雾化，浅色页用深色雾化。
+  // 新版 X（2026 年底）把页面主题写在 <html data-theme="dark|light">。
+  function shieldTheme() {
+    let light = false;
+    try {
+      const t = (document.documentElement.getAttribute("data-theme") || "").toLowerCase();
+      if (t === "light") {
+        light = true;
+      } else if (t !== "dark") {
+        const m = (getComputedStyle(document.body).backgroundColor || "").match(
+          /rgba?\((\d+),\s*(\d+),\s*(\d+)/
+        );
+        if (m) light = (Number(m[1]) + Number(m[2]) + Number(m[3])) / 3 > 128;
+      }
+    } catch (e) {
+      /* 页面还没渲染 */
+    }
+    return light
+      ? {
+          key: "light",
+          shadow: "0 0 7px rgba(15,20,25,.8)",
+          chip:
+            "color:#0f1419;background:rgba(0,0,0,.06);border:1px solid rgba(0,0,0,.22)",
+        }
+      : {
+          key: "dark",
+          shadow: "0 0 7px rgba(230,232,235,.85)",
+          chip:
+            "color:#c9d1d9;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22)",
+        };
+  }
+
   function revealUnit(unit) {
     const st = unit.__shield;
     if (!st) return;
-    try {
-      st.el.style.color = "";
-      st.el.style.textShadow = "";
-      st.el.style.cursor = "";
-    } catch (e) {
-      /* 节点可能已经被 React 换掉 */
-    }
+    const clear = (el) => {
+      try {
+        if (!el) return;
+        el.style.color = "";
+        el.style.textShadow = "";
+        el.style.cursor = "";
+      } catch (e) {
+        /* 节点可能已经被 React 换掉 */
+      }
+    };
+    clear(st.el);
+    // React 可能已经把正文节点换成新的：那个新节点也得恢复
+    const cur = shieldTextEl(unit);
+    if (cur && cur !== st.el) clear(cur);
     if (st.onText) {
       try {
         st.el.removeEventListener("click", st.onText);
@@ -1461,14 +1500,16 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     if (!shieldOn || !unit || unit.__shield || unit.__shieldRevealed) return;
     const el = shieldTextEl(unit);
     if (!el) return;
+    const theme = shieldTheme();
     const chip = document.createElement("span");
     chip.className = "m-shield-chip";
     chip.textContent = "*** 点击展开";
     chip.title = "防网暴模式：内容先遮住，点一下看原文";
     chip.style.cssText =
-      "display:inline-block;margin:2px 0;padding:1px 10px;border-radius:999px;cursor:pointer;" +
-      "font:600 12px/1.9 system-ui,'Segoe UI',sans-serif;color:#c9d1d9;" +
-      "background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22)";
+      "display:inline-flex;align-items:center;align-self:flex-start;width:auto;white-space:nowrap;" +
+      "margin:2px 0;padding:1px 10px;border-radius:999px;cursor:pointer;" +
+      "font:600 12px/1.9 system-ui,'Segoe UI',sans-serif;" +
+      theme.chip;
     const reveal = (e) => {
       if (e) {
         e.preventDefault();
@@ -1484,11 +1525,49 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     };
     el.addEventListener("click", onText);
     el.style.color = "transparent";
-    el.style.textShadow = "0 0 7px rgba(230,232,235,.85)";
+    el.style.textShadow = theme.shadow;
     el.style.cursor = "pointer";
     const parent = el.parentNode;
     if (parent && parent.insertBefore) parent.insertBefore(chip, el);
-    unit.__shield = { el, chip, onText };
+    unit.__shield = { el, chip, onText, themeKey: theme.key };
+  }
+
+  // X 会二次渲染：把插进去的「*** 点击展开」冲掉、把正文的 inline style 清空，
+  // 甚至整个换掉正文节点。以前只在第一次 hide 一次，冲掉后就只剩透明字 ——
+  // 深色页上看起来就是「文本变成黑的」，而且没有按钮能点开。
+  // 每轮扫描都核对一次，DOM 变了就按当前正文/主题重新盖。
+  function ensureShield(unit) {
+    if (!shieldOn || !unit || unit.__shieldRevealed) return;
+    const st = unit.__shield;
+    if (!st) {
+      if (unit.__shieldQueued) hideUnit(unit);
+      return;
+    }
+    const el = shieldTextEl(unit);
+    const theme = shieldTheme();
+    const ok =
+      el &&
+      st.el === el &&
+      st.el.isConnected &&
+      st.chip &&
+      st.chip.isConnected &&
+      st.el.style.color === "transparent" &&
+      st.el.style.textShadow &&
+      st.themeKey === theme.key;
+    if (ok) return;
+    try {
+      if (st.el && st.el.isConnected) {
+        st.el.style.color = "";
+        st.el.style.textShadow = "";
+        st.el.style.cursor = "";
+        if (st.onText) st.el.removeEventListener("click", st.onText);
+      }
+    } catch (e) {
+      /* 节点已不在 */
+    }
+    if (st.chip && st.chip.parentNode) st.chip.parentNode.removeChild(st.chip);
+    unit.__shield = null;
+    hideUnit(unit);
   }
 
   function shieldLocalVerdict(text) {
@@ -1638,15 +1717,32 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     // ★ 只认 User-Name 头部这一行里的 <time>：详情页主楼（尤其「上次编辑」的）
     //   时间被挪到正文下面的「… · 2.1万 查看」那一行，不在头部；
     //   这时跟时间绑会压住查看数，改跟 handle 绑。
-    if (name) {
-      for (const a of name.querySelectorAll('a[href^="/"]')) {
+    // ★ 新版 X（2026 年底）没有 data-testid="User-Name"，也没有 <time>；
+    //   头部的 @handle 仍然是一个文本为 @xxx、href 为单段 /xxx 的链接，按它挂。
+    const findHandle = (scope) => {
+      for (const a of scope.querySelectorAll('a[href^="/"]')) {
         const label = (a.textContent || "").trim();
-        if (/^@[A-Za-z0-9_]{1,15}$/.test(label) && a.parentElement) {
-          const time = name.querySelector("time");
-          const anchor = time ? time.closest("a") || time : a;
-          return { parent: a.parentElement, before: a.nextSibling, anchor };
+        const href = a.getAttribute("href") || "";
+        if (
+          /^@[A-Za-z0-9_]{1,15}$/.test(label) &&
+          /^\/[A-Za-z0-9_]{1,15}$/.test(href) &&
+          a.parentElement
+        ) {
+          return a;
         }
       }
+      return null;
+    };
+    let handleAnchor = name ? findHandle(name) : null;
+    if (!handleAnchor) handleAnchor = findHandle(unit);
+    if (handleAnchor) {
+      const time = name ? name.querySelector("time") : null;
+      const anchor = time ? time.closest("a") || time : handleAnchor;
+      return {
+        parent: handleAnchor.parentElement,
+        before: handleAnchor.nextSibling,
+        anchor,
+      };
     }
     if (name && name.parentElement) {
       // 跟不到 handle 就退回「跟在昵称块后面」
@@ -1738,6 +1834,8 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     if (existing && existing.isConnected) {
       // 已经画过也还要对齐：X 刚才是「胶囊画好了，但卡片又重排了一次」
       if (PLATFORM !== "bilibili") scheduleXAlign();
+      // 防网暴也要每轮核对：X 二次渲染可能把 *** 按钮冲掉/把正文样式清空
+      if (shieldOn) ensureShield(unit);
       return;
     }
     // 只认「属于本单元」的胶囊：引用块里那个不算，否则转帖卡片会被误判成已画过
@@ -1765,7 +1863,10 @@ const LEX_WEIGHTS = {"lexicon":1.0,"repeat":1.8,"bot":0.9,"multi_category":1.2,"
     unit.dataset.maggotDone = "1";
     if (r.score > 0) badged += 1;
     // 防网暴要先拿到**没脱敏**的原文，所以必须在 applyMask 之前排队
-    if (shieldOn) queueShield(unit, textOf(unit).trim());
+    if (shieldOn) {
+      queueShield(unit, textOf(unit).trim());
+      ensureShield(unit);
+    }
     applyMask(unit, r);
   }
 

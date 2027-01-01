@@ -42,7 +42,20 @@ LATE_CARD = """
 </article>
 """
 
-BODY = X_MOCK.replace("</body></html>", DETAIL_CARD + LATE_CARD + "</body></html>").encode("utf-8")
+# 新版 X（2026 年底）：没有 data-testid="User-Name"，也没有 <time>；
+# 头部 @handle 是文本为 @xxx、href 为单段 /xxx 的链接。
+NEW_UI_CARD = """
+<article data-testid="tweet" role="article" data-n="newui">
+  <div class="head">
+    <a href="/newuser"><b>newuser</b></a>
+    <a href="/newuser">@newuser</a>
+  </div>
+  <div data-testid="tweetText" lang="zh" dir="auto">新版 X：没有 User-Name，也没有 time 元素</div>
+  <div><a href="/newuser/status/1900000000000000005">21:38 · 2026年12月22日</a></div>
+</article>
+"""
+
+BODY = X_MOCK.replace("</body></html>", DETAIL_CARD + LATE_CARD + NEW_UI_CARD + "</body></html>").encode("utf-8")
 
 MEASURE = """(function(){
   var arts = document.querySelectorAll('article[data-testid="tweet"]');
@@ -67,6 +80,17 @@ CHECK = """(function(){
       var links = name.querySelectorAll('a[href^="/"]');
       for (var j = 0; j < links.length; j++) {
         if (/^@[A-Za-z0-9_]+$/.test((links[j].textContent || '').trim())) { handle = links[j]; break; }
+      }
+    }
+    if (!handle) {
+      var allLinks = c.querySelectorAll('a[href^="/"]');
+      for (var k = 0; k < allLinks.length; k++) {
+        var label = (allLinks[k].textContent || '').trim();
+        var href = allLinks[k].getAttribute('href') || '';
+        if (/^@[A-Za-z0-9_]+$/.test(label) && href.charAt(0) === '/' && /^[A-Za-z0-9_]+$/.test(href.slice(1))) {
+          handle = allLinks[k];
+          break;
+        }
       }
     }
     var br = badge.getBoundingClientRect();
@@ -145,7 +169,7 @@ def main() -> int:
             pg.eval(js)
             for _ in range(40):
                 time.sleep(0.4)
-                if int(pg.eval("document.querySelectorAll('.maggot-badge').length") or 0) >= 4:
+                if int(pg.eval("document.querySelectorAll('.maggot-badge').length") or 0) >= 5:
                     break
             time.sleep(0.8)
             after = json.loads(pg.eval(MEASURE))
